@@ -11,6 +11,8 @@ export interface AppConfig {
 
     gemini: ProviderConfig;
 
+    groq: ProviderConfig;
+
     ollama: ProviderConfig;
   };
 }

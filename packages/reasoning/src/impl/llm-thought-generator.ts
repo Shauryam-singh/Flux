@@ -8,6 +8,7 @@ export interface LlmProvider {
     prompt: string;
     temperature?: number;
     maxTokens?: number;
+    task?: "background";
   }): Promise<{ text: string }>;
 }
 
@@ -48,6 +49,7 @@ export class LlmThoughtGenerator implements ThoughtGenerator {
         prompt,
         temperature: 0.3,
         maxTokens: 150,
+        task: "background",
       });
 
       return this.parseThoughts(response.text, context);

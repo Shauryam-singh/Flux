@@ -22,6 +22,7 @@ import { readFileSync, existsSync, writeFileSync, readdirSync, mkdirSync } from 
 import { join } from "node:path";
 import { homedir } from "node:os";
 import type { Service, ServiceContext, ServiceResponse } from "@ai-agent/services-core";
+import type { InferenceTask } from "@ai-agent/shared";
 
 // ─── Config ─────────────────────────────────────────────────────
 
@@ -222,7 +223,7 @@ function readEmailFrom(sender: string): Email[] {
   return all.filter((e) => e.from.toLowerCase().includes(lower));
 }
 
-async function replyToEmail(sender: string, llmProvider: { complete(req: { model: string; prompt: string; temperature?: number }): Promise<{ text: string }> } | null): Promise<string> {
+async function replyToEmail(sender: string, llmProvider: { complete(req: { model: string; prompt: string; temperature?: number; task?: InferenceTask }): Promise<{ text: string }> } | null): Promise<string> {
   const emails = readEmailFrom(sender);
   if (emails.length === 0) return `No emails found from "${sender}".`;
 
@@ -244,11 +245,12 @@ ${config.signature ? `Signature: ${config.signature}` : ""}
 
 Write a concise, professional reply. Do not include a subject line.`,
     temperature: 0.7,
+    task: "private",
   });
   return `Reply draft to ${lastEmail.from}:\n\n${result.text.trim()}`;
 }
 
-async function draftEmail(to: string, topic: string, llmProvider: { complete(req: { model: string; prompt: string; temperature?: number }): Promise<{ text: string }> } | null): Promise<string> {
+async function draftEmail(to: string, topic: string, llmProvider: { complete(req: { model: string; prompt: string; temperature?: number; task?: InferenceTask }): Promise<{ text: string }> } | null): Promise<string> {
   const config = loadConfig();
 
   if (!llmProvider) {
@@ -263,6 +265,7 @@ ${config.signature ? `Signature: ${config.signature}` : ""}
 
 Write a clear, professional email with subject line.`,
     temperature: 0.7,
+    task: "private",
   });
   return `Draft for ${to}:\n\n${result.text.trim()}`;
 }
@@ -386,6 +389,7 @@ export function createEmailService(): Service {
               model: "default",
               prompt: `Summarize these emails concisely. Group by topic/urgent:\n\n${emails.map((e) => `From: ${e.from} | Subject: ${e.subject}\n${e.body.slice(0, 200)}`).join("\n---\n")}`,
               temperature: 0.3,
+              task: "private",
             });
             return { text: `Inbox summary (${emails.length} emails):\n\n${summary.text}` };
           }

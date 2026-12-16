@@ -16,7 +16,12 @@ import { DefaultGoalManager } from "@ai-agent/goals";
 import { DefaultHabitDiscovery } from "@ai-agent/habit-discovery";
 import { DefaultKnowledgeConsolidation } from "@ai-agent/knowledge-consolidation";
 import { DefaultMetaCognitionEngine } from "@ai-agent/meta-cognition";
-import { DefaultProviderFactory, type Provider } from "@ai-agent/providers";
+import {
+  DefaultProviderFactory,
+  ModelRouter,
+  type Provider,
+  type RouterPreference,
+} from "@ai-agent/providers";
 import {
   DefaultReasoningEngine,
   LlmThoughtGenerator,
@@ -296,17 +301,37 @@ export class DefaultFluxRuntime implements FluxRuntime {
     }
 
     // --- Layer 2: LLM Provider ---
+    // Build every provider we have credentials for, then let the router pick a
+    // target per inference task. Private/offline/background work stays on the
+    // local model; conversation prefers Groq; complex/coding work prefers
+    // Gemini. A missing key simply removes that provider from the pool.
+    const routingEnabled =
+      config.provider === "router" || config.enableModelRouting !== false;
     const factory = new DefaultProviderFactory(config.providerConfigs);
-    this.provider = factory.create(config.provider);
+
+    this.provider = routingEnabled
+      ? factory.createRouter({
+          localProvider: "ollama",
+          localModel: localModelFor(config),
+          ...(config.provider !== "router" && {
+            fallbackProvider: config.provider,
+            fallbackModel: config.model,
+          }),
+        })
+      : factory.create(config.provider);
+
+    const resolveModel = (model: string): string =>
+      model === "default" ? (routingEnabled ? "default" : config.model) : model;
 
     this.llmProvider = {
       complete: (req) =>
         this.provider.complete({
-          model: req.model === "default" ? config.model : req.model,
+          model: resolveModel(req.model),
           prompt: req.prompt,
           temperature: req.temperature ?? 0.7,
           ...(req.messages !== undefined && { messages: req.messages }),
           ...(req.maxTokens !== undefined && { maxTokens: req.maxTokens }),
+          ...(req.task !== undefined && { task: req.task }),
         }),
       completeStream: (req, callbacks) => {
         if (!this.provider.completeStream) {
@@ -314,11 +339,12 @@ export class DefaultFluxRuntime implements FluxRuntime {
         }
         return this.provider.completeStream(
           {
-            model: req.model === "default" ? config.model : req.model,
+            model: resolveModel(req.model),
             prompt: req.prompt,
             temperature: req.temperature ?? 0.7,
             ...(req.messages !== undefined && { messages: req.messages }),
             ...(req.maxTokens !== undefined && { maxTokens: req.maxTokens }),
+            ...(req.task !== undefined && { task: req.task }),
           },
           callbacks,
         );
@@ -568,6 +594,7 @@ export class DefaultFluxRuntime implements FluxRuntime {
         model: "default",
         prompt: "hi",
         maxTokens: 1,
+        task: "offline",
       }).catch(() => { /* best-effort — don't block startup */ });
     }
 
@@ -2475,6 +2502,7 @@ export class DefaultFluxRuntime implements FluxRuntime {
               model: "default",
               prompt: `Summarise this conversation in 2-3 sentences, focusing on what was accomplished and any open items. Be concise and natural.\n\n${transcript}`,
               temperature: 0.3,
+              task: "background",
             });
             summaryText = llmResult.text.trim();
           } else {
@@ -2693,6 +2721,24 @@ export class DefaultFluxRuntime implements FluxRuntime {
   }
 
   /**
+   * Push the desktop Settings model choice (LLM Source / Local LLM /
+   * Cloud LLM) into the router. Applied to the very next request — no
+   * restart. Safe to call when routing is disabled: there is a single
+   * pinned provider, so there is nothing to re-route.
+   */
+  setRouterPreference(preference: RouterPreference | null): void {
+    if (this.provider instanceof ModelRouter) {
+      this.provider.setPreference(preference);
+    }
+  }
+
+  getRouterPreference(): RouterPreference | null {
+    return this.provider instanceof ModelRouter
+      ? this.provider.getPreference()
+      : null;
+  }
+
+  /**
    * Collect sensor snapshots, caching results for SENSOR_CACHE_TTL_MS and
    * running all sensors in parallel. Shared by the chat system-context
    * builder and the streaming snapshot so the SSE tick doesn't re-run every
@@ -2859,4 +2905,25 @@ export class DefaultFluxRuntime implements FluxRuntime {
     this.stop();
     this.cognitiveReady = false;
   }
+}
+
+const DEFAULT_LOCAL_MODEL = "qwen2.5:0.5b";
+
+/**
+ * Local Ollama model. Never borrow a cloud model name from `config.model`
+ * unless Ollama itself is the configured provider.
+ */
+function localModelFor(config: FluxRuntimeConfig): string {
+  const configured = config.providerConfigs.ollama?.defaultModel;
+  if (configured && configured !== "default") return configured;
+
+  if (
+    config.provider === "ollama" &&
+    config.model &&
+    config.model !== "default"
+  ) {
+    return config.model;
+  }
+
+  return DEFAULT_LOCAL_MODEL;
 }

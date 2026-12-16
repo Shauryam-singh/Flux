@@ -152,7 +152,7 @@ describe("Orchestrator", () => {
     return { complete: vi.fn().mockResolvedValue({ text: json }) };
   }
 
-  it("routes via model intent for a single action command", async () => {
+  it("routes a single action command with local rules (no model call)", async () => {
     const llmCtx = {
       ...ctx,
       provider: mockLlmReply('[{"service":"system","command":"open notepad"}]'),
@@ -169,9 +169,12 @@ describe("Orchestrator", () => {
     await orchestrator.process("open notepad for me", llmCtx);
 
     expect(systemService.execute).toHaveBeenCalledWith(
-      "open notepad",
+      "open notepad for me",
       expect.anything(),
     );
+    // Intent classification is free — the model is not consulted for a
+    // command the local rules already resolved.
+    expect(llmCtx.provider.complete).not.toHaveBeenCalled();
   });
 
   it("executes every step of a multi-command input in order", async () => {
@@ -224,6 +227,17 @@ describe("Orchestrator", () => {
     await orchestrator.process("who is the president", llmCtx);
 
     expect(chatService.execute).toHaveBeenCalled();
+  });
+
+  it("never consults the model for plain conversation", async () => {
+    const llmCtx = { ...ctx, provider: mockLlmReply("[]") };
+
+    await orchestrator.process("hello there", llmCtx);
+    await orchestrator.process("what is the capital of france", llmCtx);
+
+    expect(chatService.execute).toHaveBeenCalledTimes(2);
+    // Local rules own intent classification — no second LLM round-trip.
+    expect(llmCtx.provider.complete).not.toHaveBeenCalled();
   });
 
   it("falls back to regex classification when the model output is garbage", async () => {

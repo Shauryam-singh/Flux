@@ -20,6 +20,7 @@ import { readFileSync, existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Service, ServiceContext, ServiceResponse } from "@ai-agent/services-core";
+import type { InferenceTask } from "@ai-agent/shared";
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -157,7 +158,7 @@ const VISION_MODEL = "llava:7b";
 async function analyzeWithVision(
   screenshotPath: string,
   prompt: string,
-  provider: { complete(req: { model: string; prompt: string; temperature?: number }): Promise<{ text: string }> } | null,
+  provider: { complete(req: { model: string; prompt: string; temperature?: number; task?: InferenceTask }): Promise<{ text: string }> } | null,
 ): Promise<string> {
   if (!provider) {
     return "Vision analysis requires a multimodal LLM provider (Ollama with llava).";
@@ -188,6 +189,7 @@ async function analyzeWithVision(
         model: "default",
         prompt: `[Screen analysis unavailable - vision model not accessible]\n\nDescribe what you would expect to see on a ${process.platform} desktop.`,
         temperature: 0.3,
+        task: "private",
       }).then((r) => r.text);
     }
 
@@ -198,6 +200,7 @@ async function analyzeWithVision(
       model: "default",
       prompt: `[Screen capture failed]\n\nProvide general guidance for desktop automation on ${process.platform}.`,
       temperature: 0.3,
+      task: "private",
     }).then((r) => r.text);
   }
 }

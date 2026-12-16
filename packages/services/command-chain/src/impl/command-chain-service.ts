@@ -21,6 +21,7 @@
 import { randomUUID } from "node:crypto";
 import { execSync, spawn } from "node:child_process";
 import type { Service, ServiceContext, ServiceResponse } from "@ai-agent/services-core";
+import type { InferenceTask } from "@ai-agent/shared";
 
 // ─── Types ──────────────────────────────────────────────────────
 
@@ -109,7 +110,7 @@ function parseDuration(d: string): number {
 
 export function parseChainLLM(
   input: string,
-  llmProvider: { complete(req: { model: string; prompt: string; temperature?: number }): Promise<{ text: string }> } | null,
+  llmProvider: { complete(req: { model: string; prompt: string; temperature?: number; task?: InferenceTask }): Promise<{ text: string }> } | null,
 ): Promise<CommandChainStep[]> {
   if (!llmProvider) {
     return Promise.resolve(fallbackParse(input));
@@ -121,6 +122,7 @@ export function parseChainLLM(
     model: "default",
     prompt,
     temperature: 0.1,
+    task: "complex",
   }).then((res) => {
     try {
       const text = res.text.trim();

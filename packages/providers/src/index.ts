@@ -6,6 +6,7 @@ export * from "./manager/index.js";
 export * from "./metadata/index.js";
 export * from "./providers/index.js";
 export * from "./registry/index.js";
+export * from "./routing/index.js";
 export * from "./types/completion-request.js";
 export * from "./types/completion-response.js";
 export * from "./types/provider-name.js";

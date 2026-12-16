@@ -39,6 +39,10 @@ export function loadConfig(): AppConfig {
             ...DEFAULT_CONFIG.providers.gemini,
             ...settings.providers?.gemini,
           },
+          groq: {
+            ...DEFAULT_CONFIG.providers.groq,
+            ...settings.providers?.groq,
+          },
           ollama: {
             ...DEFAULT_CONFIG.providers.ollama,
             ...settings.providers?.ollama,
@@ -65,6 +69,7 @@ export function createDefaultConfig(): AppConfig {
       openai: { ...DEFAULT_CONFIG.providers.openai },
       anthropic: { ...DEFAULT_CONFIG.providers.anthropic },
       gemini: { ...DEFAULT_CONFIG.providers.gemini },
+      groq: { ...DEFAULT_CONFIG.providers.groq },
       ollama: { ...DEFAULT_CONFIG.providers.ollama },
     },
   };

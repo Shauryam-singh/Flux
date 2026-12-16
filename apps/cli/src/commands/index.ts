@@ -100,6 +100,8 @@ export async function cmdModels(
     "openai",
     "anthropic",
     "openrouter",
+    "gemini",
+    "groq",
   ];
 
   if (args) {

@@ -1,47 +1,44 @@
+import { DefaultAgent, LlmPlanner } from "@ai-agent/agent";
+import { DefaultProviderFactory, type ProviderName } from "@ai-agent/providers";
 import {
-  DefaultAgent,
-  LlmPlanner,
-} from "@ai-agent/agent";
-import {
-  DefaultProviderFactory,
-  type ProviderName,
-} from "@ai-agent/providers";
-import {
+  createEditFileTool,
+  createGitAddTool,
+  createGitBranchTool,
+  createGitCheckoutTool,
+  createGitCommitTool,
+  createGitDiffTool,
+  createGitLogTool,
+  createGitPullTool,
+  createGitPushTool,
+  createGitStatusTool,
+  createListDirectoryTool,
+  createReadFileTool,
+  createRunCommandTool,
+  createWriteFileTool,
   DefaultToolExecutor,
   DefaultToolRegistry,
   echoTool,
-  createReadFileTool,
-  createWriteFileTool,
-  createEditFileTool,
-  createListDirectoryTool,
-  createRunCommandTool,
-  createGitStatusTool,
-  createGitDiffTool,
-  createGitLogTool,
-  createGitAddTool,
-  createGitCommitTool,
-  createGitBranchTool,
-  createGitCheckoutTool,
-  createGitPushTool,
-  createGitPullTool,
 } from "@ai-agent/tools";
 import {
-  createUndoTool,
-  createRedoTool,
-  createEditFunctionTool,
   createAddImportTool,
-  createRemoveImportTool,
-  createScaffoldTool,
-  createListTemplatesTool,
   createAutoCommitTool,
+  createEditFunctionTool,
+  createListTemplatesTool,
+  createRedoTool,
+  createRemoveImportTool,
   createRunCommandWithRetryTool,
+  createScaffoldTool,
+  createUndoTool,
 } from "../tools/index.js";
 
 export interface AgentConfig {
   provider: ProviderName;
   model: string;
   providerConfigs: Partial<
-    Record<ProviderName, { apiKey?: string; baseUrl?: string }>
+    Record<
+      ProviderName,
+      { apiKey?: string; baseUrl?: string; defaultModel?: string }
+    >
   >;
 }
 
@@ -74,11 +71,19 @@ const executor = new DefaultToolExecutor(registry);
 
 export function createAgent(cfg: AgentConfig): DefaultAgent {
   const factory = new DefaultProviderFactory(cfg.providerConfigs);
-  const provider = factory.create(cfg.provider);
+  const provider =
+    cfg.provider === "router"
+      ? factory.createRouter({
+          localProvider: "ollama",
+          ...(cfg.providerConfigs.ollama?.defaultModel !== undefined && {
+            localModel: cfg.providerConfigs.ollama.defaultModel,
+          }),
+        })
+      : factory.create(cfg.provider);
   const planner = new LlmPlanner(provider, registry, {
     model: cfg.model,
   });
-  
+
   const generateCommitMessage = async (diff: string): Promise<string> => {
     try {
       const response = await provider.complete({
@@ -98,27 +103,36 @@ ${diff.slice(0, 4000)}
 Commit message:`,
         temperature: 0.3,
         maxTokens: 200,
+        task: "coding",
       });
 
-      const message = response.text.trim().split('\n')[0];
+      const message = response.text.trim().split("\n")[0];
       if (message && message.length > 5) {
         return message;
       }
     } catch {
       // Fall through to fallback
     }
-    
-    const added = diff.split("\n").filter(l => l.startsWith("+") && !l.startsWith("+++")).length;
-    const removed = diff.split("\n").filter(l => l.startsWith("-") && !l.startsWith("---")).length;
+
+    const added = diff
+      .split("\n")
+      .filter((l) => l.startsWith("+") && !l.startsWith("+++")).length;
+    const removed = diff
+      .split("\n")
+      .filter((l) => l.startsWith("-") && !l.startsWith("---")).length;
     const files = diff.split("diff --git").length - 1;
-    
-    const type = added > 0 && removed === 0 ? "feat" :
-                 added === 0 && removed > 0 ? "chore" : "refactor";
-    return `${type}: update ${files} file${files !== 1 ? 's' : ''}`;
+
+    const type =
+      added > 0 && removed === 0
+        ? "feat"
+        : added === 0 && removed > 0
+          ? "chore"
+          : "refactor";
+    return `${type}: update ${files} file${files !== 1 ? "s" : ""}`;
   };
 
   registry.register(createAutoCommitTool(generateCommitMessage));
-  
+
   return new DefaultAgent(planner, executor);
 }
 

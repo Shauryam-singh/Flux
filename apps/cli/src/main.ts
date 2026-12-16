@@ -2,47 +2,47 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { type AgentMode, DefaultSession } from "@ai-agent/agent";
+import { loadFluxEnv } from "@ai-agent/config";
 import type { ProviderName } from "@ai-agent/providers";
 import { DefaultProviderFactory } from "@ai-agent/providers";
-import { DefaultSession, type AgentMode } from "@ai-agent/agent";
-import { loadAppConfig } from "./config.js";
 import { createAgent } from "./chat/agent.js";
-import { createFlux } from "./flux.js";
 import { extractText, renderMessage } from "./chat/format.js";
 import {
-  loadSession,
-  saveSession,
-  createSession,
-  addMessage,
-  countTokens,
-  formatDuration,
-  formatTokens,
-  type SessionData,
-  type SessionMessage,
-} from "./session/store.js";
-import {
+  cmdCommit,
   cmdHelp,
   cmdHistory,
-  cmdSuggest,
-  cmdModels,
-  cmdUndo,
-  cmdRedo,
-  cmdScaffold,
-  cmdCommit,
-  cmdSaveAs,
   cmdLoadByName,
+  cmdModels,
+  cmdRedo,
   cmdResume,
+  cmdSaveAs,
+  cmdScaffold,
+  cmdSuggest,
+  cmdUndo,
 } from "./commands/index.js";
+import { loadAppConfig } from "./config.js";
+import { createFlux } from "./flux.js";
+import { getModeColor, getModeSymbol, getNextMode } from "./modes/index.js";
 import {
-  getModeColor,
-  getModeSymbol,
-  getNextMode,
-} from "./modes/index.js";
-import { highlightMarkdown, highlightCode } from "./ui/highlight.js";
-import { formatDiffPreview } from "./ui/diff.js";
+  addMessage,
+  countTokens,
+  createSession,
+  formatDuration,
+  formatTokens,
+  loadSession,
+  type SessionData,
+  type SessionMessage,
+  saveSession,
+} from "./session/store.js";
 import { recordFileOperation } from "./tools/undo.js";
+import { formatDiffPreview } from "./ui/diff.js";
+import { highlightCode, highlightMarkdown } from "./ui/highlight.js";
 
-function getToolStatusMessage(toolName: string, input: Record<string, unknown>): string | null {
+function getToolStatusMessage(
+  toolName: string,
+  input: Record<string, unknown>,
+): string | null {
   switch (toolName) {
     case "write_file":
       return paint(`  Writing to ${input.path || "file"}...`, theme.primary);
@@ -63,7 +63,10 @@ function getToolStatusMessage(toolName: string, input: Record<string, unknown>):
     case "git_add":
       return paint(`  Staging ${input.files || "files"}...`, theme.primary);
     case "git_commit":
-      return paint(`  Committing: ${input.message || "changes"}...`, theme.primary);
+      return paint(
+        `  Committing: ${input.message || "changes"}...`,
+        theme.primary,
+      );
     case "echo":
       return null; // Don't show status for echo
     default:
@@ -74,11 +77,12 @@ function getToolStatusMessage(toolName: string, input: Record<string, unknown>):
 function extractResponseText(text: string): string {
   // Try to extract all echo messages from response
   const messages: string[] = [];
-  
+
   // Match JSON objects with tool: "echo"
-  const jsonRegex = /\{"tool":\s*"echo",\s*"input":\s*\{"message":\s*"([^"]*(?:\\.[^"]*)*)"\s*\}\}/g;
+  const jsonRegex =
+    /\{"tool":\s*"echo",\s*"input":\s*\{"message":\s*"([^"]*(?:\\.[^"]*)*)"\s*\}\}/g;
   let match;
-  
+
   while ((match = jsonRegex.exec(text)) !== null) {
     if (match[1]) {
       const msg = match[1]
@@ -88,11 +92,11 @@ function extractResponseText(text: string): string {
       messages.push(msg);
     }
   }
-  
+
   if (messages.length > 0) {
     return messages.join("\n\n");
   }
-  
+
   // Try to parse as single JSON
   try {
     const parsed = JSON.parse(text);
@@ -102,7 +106,7 @@ function extractResponseText(text: string): string {
   } catch {
     // Not valid JSON
   }
-  
+
   // Return as-is if no echo messages found
   return text;
 }
@@ -116,9 +120,9 @@ function formatToolResponse(text: string): string {
       .replace(/^```\s*/i, "")
       .replace(/```\s*$/i, "")
       .trim();
-    
+
     const parsed = JSON.parse(cleaned);
-    
+
     // Handle array of tool calls
     if (Array.isArray(parsed)) {
       const output: string[] = [];
@@ -129,7 +133,7 @@ function formatToolResponse(text: string): string {
       }
       return output.join("\n\n");
     }
-    
+
     // Handle single tool call
     if (parsed && typeof parsed === "object" && parsed.tool && parsed.input) {
       return formatSingleToolCall(parsed);
@@ -137,14 +141,17 @@ function formatToolResponse(text: string): string {
   } catch {
     // Not valid JSON
   }
-  
+
   return text;
 }
 
-function formatSingleToolCall(toolCall: { tool: string; input: Record<string, unknown> }): string {
+function formatSingleToolCall(toolCall: {
+  tool: string;
+  input: Record<string, unknown>;
+}): string {
   const output: string[] = [];
   const { tool, input } = toolCall;
-  
+
   function detectLanguage(filePath?: string): string {
     if (!filePath) return "text";
     const ext = filePath.split(".").pop()?.toLowerCase();
@@ -185,37 +192,69 @@ function formatSingleToolCall(toolCall: { tool: string; input: Record<string, un
   if (tool === "write_file") {
     const filePath = input.path as string;
     const lang = detectLanguage(filePath);
-    output.push(paint("  📝 ", theme.primary) + paint("Creating file: ", theme.dim) + paint(filePath || "file", theme.text));
+    output.push(
+      paint("  📝 ", theme.primary) +
+        paint("Creating file: ", theme.dim) +
+        paint(filePath || "file", theme.text),
+    );
     if (input.content) {
       const content = input.content as string;
       const lines = content.split("\n").slice(0, 10);
-      output.push(paint("  ────────────────────────────────────────", theme.dim));
+      output.push(
+        paint("  ────────────────────────────────────────", theme.dim),
+      );
       for (const line of lines) {
         output.push(paint("  │ ", theme.dim) + highlightCode(line, lang));
       }
       if (content.split("\n").length > 10) {
         output.push(paint("  │ ...", theme.dim));
       }
-      output.push(paint("  ────────────────────────────────────────", theme.dim));
+      output.push(
+        paint("  ────────────────────────────────────────", theme.dim),
+      );
     }
   } else if (tool === "edit_file") {
-    output.push(paint("  ✏️ ", theme.primary) + paint("Editing file: ", theme.dim) + paint((input.path as string) || "file", theme.text));
+    output.push(
+      paint("  ✏️ ", theme.primary) +
+        paint("Editing file: ", theme.dim) +
+        paint((input.path as string) || "file", theme.text),
+    );
     if (input.old_text && input.new_text) {
       output.push(paint("  Remove:", theme.error));
-      output.push(paint(`    "${(input.old_text as string).slice(0, 80)}..."`, theme.text));
+      output.push(
+        paint(
+          `    "${(input.old_text as string).slice(0, 80)}..."`,
+          theme.text,
+        ),
+      );
       output.push(paint("  Add:", theme.success));
-      output.push(paint(`    "${(input.new_text as string).slice(0, 80)}..."`, theme.text));
+      output.push(
+        paint(
+          `    "${(input.new_text as string).slice(0, 80)}..."`,
+          theme.text,
+        ),
+      );
     }
   } else if (tool === "read_file") {
-    output.push(paint("  📖 ", theme.primary) + paint("Reading file: ", theme.dim) + paint((input.path as string) || "file", theme.text));
+    output.push(
+      paint("  📖 ", theme.primary) +
+        paint("Reading file: ", theme.dim) +
+        paint((input.path as string) || "file", theme.text),
+    );
   } else if (tool === "run_command") {
-    output.push(paint("  ⚡ ", theme.primary) + paint("Running: ", theme.dim) + paint((input.command as string) || "command", theme.text));
+    output.push(
+      paint("  ⚡ ", theme.primary) +
+        paint("Running: ", theme.dim) +
+        paint((input.command as string) || "command", theme.text),
+    );
   } else if (tool === "echo") {
     return (input.message as string) || "";
   } else {
-    output.push(paint("  🔧 ", theme.primary) + paint(`Using ${tool}`, theme.dim));
+    output.push(
+      paint("  🔧 ", theme.primary) + paint(`Using ${tool}`, theme.dim),
+    );
   }
-  
+
   return output.join("\n");
 }
 
@@ -226,44 +265,45 @@ function interactivePrompt(options: string[], prompt: string): Promise<string> {
     const totalLines = options.length + 1; // prompt + options
     let rendered = false;
     let resolved = false;
-    
+
     function render() {
       if (resolved) return;
-      
+
       if (rendered) {
         // Move up to clear previous render
         process.stdout.write(`\x1b[${totalLines}A`);
       }
-      
+
       // Clear lines
       for (let i = 0; i < totalLines; i++) {
         process.stdout.write("\x1b[2K");
         if (i < totalLines - 1) process.stdout.write("\n");
       }
-      
+
       // Move back to top
       process.stdout.write(`\x1b[${totalLines}A`);
-      
+
       // Print prompt
       process.stdout.write(paint(`  ${prompt}`, theme.warning) + "\n");
-      
+
       // Print options
       for (let i = 0; i < options.length; i++) {
         const option = options[i];
         if (option === undefined) continue;
         const prefix = i === selected ? paint("  ❯ ", theme.accent) : "    ";
-        const text = i === selected ? paint(option, theme.text) : paint(option, theme.dim);
+        const text =
+          i === selected ? paint(option, theme.text) : paint(option, theme.dim);
         process.stdout.write(prefix + text + "\n");
       }
-      
+
       rendered = true;
     }
-    
+
     render();
-    
+
     const handler = (_str: string, key: { name?: string }) => {
       if (!key || resolved) return;
-      
+
       if (key.name === "up") {
         selected = Math.max(0, selected - 1);
         render();
@@ -285,44 +325,62 @@ function interactivePrompt(options: string[], prompt: string): Promise<string> {
         }
       }
     };
-    
+
     process.stdin.on("keypress", handler);
   });
 }
 
-import { paint, bold, theme, dim, visibleLength } from "./ui/theme.js";
+import { execSync } from "node:child_process";
+import type * as readline from "node:readline";
 import { printHeader } from "./ui/banner.js";
 import { Spinner } from "./ui/spinners.js";
 import {
-  clearScreen,
   cleanupTerminal,
-  setupStdinRaw,
-  onExit,
-  moveTo,
   clearLine,
+  clearScreen,
+  moveTo,
+  onExit,
+  setupStdinRaw,
 } from "./ui/terminal.js";
-import * as readline from "node:readline";
-import { execSync } from "node:child_process";
+import { bold, dim, paint, theme, visibleLength } from "./ui/theme.js";
 
 const COMMAND_NAMES = [
-  "help", "history", "suggest", "models", "mode", "clear", "save", "saveas", "load", "resume", "exit", "quit",
-  "undo", "redo", "scaffold", "commit", "daemon",
+  "help",
+  "history",
+  "suggest",
+  "models",
+  "mode",
+  "clear",
+  "save",
+  "saveas",
+  "load",
+  "resume",
+  "exit",
+  "quit",
+  "undo",
+  "redo",
+  "scaffold",
+  "commit",
+  "daemon",
 ];
 
 const FOOTER_HEIGHT = 7;
 
 // Claude Theme Palette Overlay
 const claudeTheme = {
-  coral: "\x1b[38;5;208m",      // Main accent (Claude Coral/Orange)
-  userBadge: "\x1b[38;5;75m",   // Soft blue for user
-  agentBadge: "\x1b[38;5;208m",  // Orange for assistant
-  text: "\x1b[38;5;253m",       // Off-white crisp text
-  dim: "\x1b[38;5;241m",        // Muted gray
-  border: "\x1b[38;5;238m",     // Subtle box border
+  coral: "\x1b[38;5;208m", // Main accent (Claude Coral/Orange)
+  userBadge: "\x1b[38;5;75m", // Soft blue for user
+  agentBadge: "\x1b[38;5;208m", // Orange for assistant
+  text: "\x1b[38;5;253m", // Off-white crisp text
+  dim: "\x1b[38;5;241m", // Muted gray
+  border: "\x1b[38;5;238m", // Subtle box border
 };
 
 function getTermSize(): { rows: number; cols: number } {
-  return { rows: process.stdout.rows || 24, cols: process.stdout.columns || 80 };
+  return {
+    rows: process.stdout.rows || 24,
+    cols: process.stdout.columns || 80,
+  };
 }
 
 function setScrollRegion(topRow: number, bottomRow: number) {
@@ -333,7 +391,12 @@ function resetScrollRegion() {
   process.stdout.write("\x1b[r");
 }
 
-function drawInputBox(buffer: string, cursorPos: number, mode: AgentMode, cols: number) {
+function drawInputBox(
+  buffer: string,
+  cursorPos: number,
+  mode: AgentMode,
+  cols: number,
+) {
   const boxWidth = Math.max(30, cols - 4);
   const modeStr = `${getModeSymbol(mode)} ${mode.toUpperCase()}`;
   const modeColor = getModeColor(mode);
@@ -348,9 +411,10 @@ function drawInputBox(buffer: string, cursorPos: number, mode: AgentMode, cols: 
   const innerWidth = boxWidth - 4;
   const availableWidth = innerWidth - promptVisLen;
 
-  const displayBuffer = buffer.length > availableWidth 
-    ? "…" + buffer.slice(-(availableWidth - 1))
-    : buffer;
+  const displayBuffer =
+    buffer.length > availableWidth
+      ? "…" + buffer.slice(-(availableWidth - 1))
+      : buffer;
 
   const contentLine = promptText + paint(displayBuffer, claudeTheme.text);
   const paddingNeeded = Math.max(0, innerWidth - visibleLength(contentLine));
@@ -359,7 +423,10 @@ function drawInputBox(buffer: string, cursorPos: number, mode: AgentMode, cols: 
 
   // Status line
   const statusFormatted = paint(modeStr, modeColor);
-  const statusPadding = Math.max(0, innerWidth - visibleLength(statusFormatted));
+  const statusPadding = Math.max(
+    0,
+    innerWidth - visibleLength(statusFormatted),
+  );
   const statusLine = `${paint("│", claudeTheme.border)} ${statusFormatted}${" ".repeat(statusPadding)} ${paint("│", claudeTheme.border)}`;
   process.stdout.write(`${statusLine}\n`);
 
@@ -368,24 +435,39 @@ function drawInputBox(buffer: string, cursorPos: number, mode: AgentMode, cols: 
   process.stdout.write(`${bottomBorder}\n`);
 
   // Replace the hint line inside drawInputBox with:
-const hintText = paint(" Shift+Tab mode • Tab autocomplete • /help commands", claudeTheme.dim);
-process.stdout.write(` ${hintText}`);
+  const hintText = paint(
+    " Shift+Tab mode • Tab autocomplete • /help commands",
+    claudeTheme.dim,
+  );
+  process.stdout.write(` ${hintText}`);
 }
 
 async function main(): Promise<void> {
+  // Load .env if present (Node 22+). Keys are never read from settings.json.
+  // The CLI runs from `apps/cli` while the keys live in the root `.env`, so
+  // search upwards instead of trusting the cwd.
+  loadFluxEnv();
+
   const { app, providerConfigs } = loadAppConfig();
   const factory = new DefaultProviderFactory(providerConfigs);
 
-  let currentProvider: ProviderName = "ollama";
-  let currentModel = app.providers.ollama.defaultModel || "qwen2.5:0.5b";
+  const routingEnabled = process.env.FLUX_DISABLE_MODEL_ROUTING !== "1";
+  let currentProvider: ProviderName = routingEnabled ? "router" : "ollama";
+  let currentModel = routingEnabled
+    ? "default"
+    : app.providers.ollama.defaultModel || "qwen2.5:0.5b";
 
   let sessionData: SessionData = createSession(currentProvider, currentModel);
 
   let branch = "main";
-  let cwd = process.cwd();
+  const cwd = process.cwd();
   try {
-    branch = execSync("git rev-parse --abbrev-ref HEAD 2>/dev/null || echo main", { stdio: "pipe" })
-      .toString().trim();
+    branch = execSync(
+      "git rev-parse --abbrev-ref HEAD 2>/dev/null || echo main",
+      { stdio: "pipe" },
+    )
+      .toString()
+      .trim();
   } catch {}
 
   clearScreen();
@@ -395,7 +477,9 @@ async function main(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 200));
   spinner.stop();
 
-  process.stdout.write(paint(" Ready — type a message or /help\n\n", claudeTheme.dim));
+  process.stdout.write(
+    paint(" Ready — type a message or /help\n\n", claudeTheme.dim),
+  );
 
   let buffer = "";
   let cursorPos = 0;
@@ -421,7 +505,8 @@ async function main(): Promise<void> {
     const promptVisLen = 2; // "❯ "
     const availableWidth = innerWidth - promptVisLen;
 
-    const hiddenChars = buffer.length > availableWidth ? buffer.length - availableWidth + 1 : 0;
+    const hiddenChars =
+      buffer.length > availableWidth ? buffer.length - availableWidth + 1 : 0;
     const visibleCursorPos = Math.max(0, cursorPos - hiddenChars);
 
     const inputRow = startRow + 1;
@@ -433,20 +518,36 @@ async function main(): Promise<void> {
   function printToChatArea(text: string) {
     const { rows } = getTermSize();
     const chatBottom = rows - FOOTER_HEIGHT;
-    
+
     // Move to chat area bottom and output standard scrolled text
     moveTo(chatBottom, 1);
     process.stdout.write("\n" + text + "\n");
   }
 
-  function printFormattedMessage(role: "user" | "assistant", content: string, meta?: string) {
+  function printFormattedMessage(
+    role: "user" | "assistant",
+    content: string,
+    meta?: string,
+  ) {
     const cols = getTermSize().cols;
     const divider = paint("─".repeat(Math.min(60, cols - 4)), claudeTheme.dim);
 
     if (role === "user") {
-      printToChatArea(`${paint("● You", bold + claudeTheme.userBadge)}\n` + content.split("\n").map(l => `  ${l}`).join("\n") + `\n  ${divider}`);
+      printToChatArea(
+        `${paint("● You", bold + claudeTheme.userBadge)}\n` +
+          content
+            .split("\n")
+            .map((l) => `  ${l}`)
+            .join("\n") +
+          `\n  ${divider}`,
+      );
     } else {
-      let msg = `${paint("✦ Agent", bold + claudeTheme.coral)}\n` + content.split("\n").map(l => `  ${l}`).join("\n");
+      let msg =
+        `${paint("✦ Agent", bold + claudeTheme.coral)}\n` +
+        content
+          .split("\n")
+          .map((l) => `  ${l}`)
+          .join("\n");
       if (meta) {
         msg += `\n${paint(`  ${meta}`, claudeTheme.dim)}`;
       }
@@ -511,7 +612,10 @@ async function main(): Promise<void> {
             args,
             currentProvider,
             currentModel,
-            async (p) => [...(await factory.create(p).listModels())],
+            async (p) =>
+              p === "router"
+                ? [...(await flux.runtime.provider.listModels())]
+                : [...(await factory.create(p).listModels())],
             (p, m) => {
               currentProvider = p;
               currentModel = m;
@@ -519,7 +623,7 @@ async function main(): Promise<void> {
               sessionData.model = m;
               saveSession(sessionData);
             },
-            printToChatArea
+            printToChatArea,
           );
           redrawFooter();
           return;
@@ -542,7 +646,9 @@ async function main(): Promise<void> {
         case "mode": {
           const modeArg = args.trim().toLowerCase();
           if (!["plan", "auto", "normal"].includes(modeArg)) {
-            printToChatArea(paint(`Available modes: plan, auto, normal`, claudeTheme.coral));
+            printToChatArea(
+              paint(`Available modes: plan, auto, normal`, claudeTheme.coral),
+            );
             redrawFooter();
             return;
           }
@@ -595,11 +701,15 @@ async function main(): Promise<void> {
           switch (daemonArg) {
             case "start":
               flux.runtime.start();
-              printToChatArea(paint("Background cognition started", theme.success));
+              printToChatArea(
+                paint("Background cognition started", theme.success),
+              );
               break;
             case "stop":
               flux.runtime.stop();
-              printToChatArea(paint("Background cognition stopped", theme.success));
+              printToChatArea(
+                paint("Background cognition stopped", theme.success),
+              );
               break;
             case "status": {
               const running = flux.runtime.isRunning();
@@ -607,19 +717,19 @@ async function main(): Promise<void> {
               const statusColor = running ? theme.success : theme.dim;
               printToChatArea(
                 `Daemon: ${paint(running ? "running" : "stopped", statusColor)}\n` +
-                `  Ticks: ${state.tickCount}\n` +
-                `  Uptime: ${Math.floor(state.uptime)}s\n` +
-                `  Memory: ${state.memorySize} entries\n` +
-                `  Goals: ${state.activeGoals}`
+                  `  Ticks: ${state.tickCount}\n` +
+                  `  Uptime: ${Math.floor(state.uptime)}s\n` +
+                  `  Memory: ${state.memorySize} entries\n` +
+                  `  Goals: ${state.activeGoals}`,
               );
               break;
             }
             default:
               printToChatArea(
                 `Usage: /daemon <start|stop|status>\n` +
-                `  start  - Start background cognition loop\n` +
-                `  stop   - Stop background cognition loop\n` +
-                `  status - Show loop status and stats`
+                  `  start  - Start background cognition loop\n` +
+                  `  stop   - Stop background cognition loop\n` +
+                  `  status - Show loop status and stats`,
               );
           }
           redrawFooter();
@@ -641,9 +751,12 @@ async function main(): Promise<void> {
     };
     addMessage(sessionData, userMsg);
 
-    const spinner = new Spinner(["Thinking", "Reasoning", "Planning"], (frame) => {
-      writeStatusLine(frame);
-    });
+    const spinner = new Spinner(
+      ["Thinking", "Reasoning", "Planning"],
+      (frame) => {
+        writeStatusLine(frame);
+      },
+    );
 
     spinner.start();
     const start = Date.now();
@@ -653,110 +766,123 @@ async function main(): Promise<void> {
       let toolCalled = false;
       let toolInput: Record<string, unknown> = {};
       let toolResult: unknown = null;
-      let multipleToolResults: Array<{ name: string; input: Record<string, unknown>; result: unknown }> = [];
+      const multipleToolResults: Array<{
+        name: string;
+        input: Record<string, unknown>;
+        result: unknown;
+      }> = [];
 
       // Feed user input through FluxRuntime pipeline (attention → cognitive → working memory)
       await flux.process(input);
 
-      await agent.runStream(agentSession, {
-        input: { message: input, type: "chat" },
-        mode: currentMode,
-      }, {
-        onToken: (token) => {
-          fullText += token;
+      await agent.runStream(
+        agentSession,
+        {
+          input: { message: input, type: "chat" },
+          mode: currentMode,
         },
-        onToolResult: (name, inp, res) => {
-          toolCalled = true;
-          toolInput = inp;
-          toolResult = res;
-          multipleToolResults.push({ name, input: inp, result: res });
+        {
+          onToken: (token) => {
+            fullText += token;
+          },
+          onToolResult: (name, inp, res) => {
+            toolCalled = true;
+            toolInput = inp;
+            toolResult = res;
+            multipleToolResults.push({ name, input: inp, result: res });
 
-          // Record new content for undo after write/edit operations
-          if (name === "write_file" || name === "edit_file") {
-            const filePath = inp.path as string;
-            if (filePath && fs.existsSync(filePath)) {
-              const newContent = fs.readFileSync(filePath, "utf-8");
-              recordFileOperation(
-                "edit",
-                path.resolve(filePath),
-                undefined,
-                newContent
-              );
+            // Record new content for undo after write/edit operations
+            if (name === "write_file" || name === "edit_file") {
+              const filePath = inp.path as string;
+              if (filePath && fs.existsSync(filePath)) {
+                const newContent = fs.readFileSync(filePath, "utf-8");
+                recordFileOperation(
+                  "edit",
+                  path.resolve(filePath),
+                  undefined,
+                  newContent,
+                );
+              }
             }
-          }
-        },
-        onPlanOnly: (name, inp) => {
-          // In plan mode, show what would be done with diff preview
-          const statusMsg = getToolStatusMessage(name, inp);
-          if (statusMsg) {
-            printToChatArea(statusMsg);
-          }
-          
-          // Show diff preview for file operations
-          if (name === "write_file" || name === "edit_file") {
-            const diffPreview = formatDiffPreview(name, inp);
-            if (diffPreview) {
-              printToChatArea(diffPreview);
+          },
+          onPlanOnly: (name, inp) => {
+            // In plan mode, show what would be done with diff preview
+            const statusMsg = getToolStatusMessage(name, inp);
+            if (statusMsg) {
+              printToChatArea(statusMsg);
             }
-          }
-        },
-        onApprovalRequired: async (name, inp) => {
-          // In auto mode, always approve
-          if (currentMode === "auto") {
-            return true;
-          }
 
-          // In plan mode, never execute (already shown in planOnly)
-          if (currentMode === "plan") {
-            return false;
-          }
-
-          // In normal mode, prompt for approval
-          const toolDesc = getToolStatusMessage(name, inp);
-          const options = ["Approve", "Reject"];
-          const result = await interactivePrompt(options, `${toolDesc || `Execute ${name}?`}`);
-          return result === "A"; // "A" = Approve
-        },
-        onMultipleToolCalls: async (toolCalls) => {
-          // In auto mode, always approve
-          if (currentMode === "auto") {
-            return true;
-          }
-
-          // In plan mode, never execute
-          if (currentMode === "plan") {
-            return false;
-          }
-
-          // In normal mode, prompt for approval
-          const toolList = toolCalls.map(tc => `  • ${tc.tool}`).join("\n");
-          const options = ["Approve All", "Reject All"];
-          const result = await interactivePrompt(options, `Execute ${toolCalls.length} operations?\n${toolList}`);
-          return result === "A"; // "A" = Approve All
-        },
-        beforeTool: async (name, inp) => {
-          // Capture old content for undo before write/edit operations
-          if (name === "write_file" || name === "edit_file") {
-            const filePath = inp.path as string;
-            if (filePath && fs.existsSync(filePath)) {
-              const oldContent = fs.readFileSync(filePath, "utf-8");
-              recordFileOperation(
-                "edit",
-                path.resolve(filePath),
-                oldContent
-              );
+            // Show diff preview for file operations
+            if (name === "write_file" || name === "edit_file") {
+              const diffPreview = formatDiffPreview(name, inp);
+              if (diffPreview) {
+                printToChatArea(diffPreview);
+              }
             }
-          }
+          },
+          onApprovalRequired: async (name, inp) => {
+            // In auto mode, always approve
+            if (currentMode === "auto") {
+              return true;
+            }
+
+            // In plan mode, never execute (already shown in planOnly)
+            if (currentMode === "plan") {
+              return false;
+            }
+
+            // In normal mode, prompt for approval
+            const toolDesc = getToolStatusMessage(name, inp);
+            const options = ["Approve", "Reject"];
+            const result = await interactivePrompt(
+              options,
+              `${toolDesc || `Execute ${name}?`}`,
+            );
+            return result === "A"; // "A" = Approve
+          },
+          onMultipleToolCalls: async (toolCalls) => {
+            // In auto mode, always approve
+            if (currentMode === "auto") {
+              return true;
+            }
+
+            // In plan mode, never execute
+            if (currentMode === "plan") {
+              return false;
+            }
+
+            // In normal mode, prompt for approval
+            const toolList = toolCalls.map((tc) => `  • ${tc.tool}`).join("\n");
+            const options = ["Approve All", "Reject All"];
+            const result = await interactivePrompt(
+              options,
+              `Execute ${toolCalls.length} operations?\n${toolList}`,
+            );
+            return result === "A"; // "A" = Approve All
+          },
+          beforeTool: async (name, inp) => {
+            // Capture old content for undo before write/edit operations
+            if (name === "write_file" || name === "edit_file") {
+              const filePath = inp.path as string;
+              if (filePath && fs.existsSync(filePath)) {
+                const oldContent = fs.readFileSync(filePath, "utf-8");
+                recordFileOperation("edit", path.resolve(filePath), oldContent);
+              }
+            }
+          },
+          onOptionsPresented: async (options) => {
+            const result = await interactivePrompt(
+              options,
+              "Select an option:",
+            );
+            const idx = result.charCodeAt(0) - 65; // A=0, B=1, etc.
+            return options[idx] || options[0] || "";
+          },
+          onDone: (response) => {
+            // Done
+          },
         },
-        onOptionsPresented: async (options) => {
-          const result = await interactivePrompt(options, "Select an option:");
-          const idx = result.charCodeAt(0) - 65; // A=0, B=1, etc.
-          return options[idx] || options[0] || "";
-        },
-        onDone: (response) => {
-          // Done
-        },
-      });
+      );
 
       spinner.stop();
       const durationMs = Date.now() - start;
@@ -767,7 +893,11 @@ async function main(): Promise<void> {
         if (multipleToolResults.length > 1) {
           const outputLines: string[] = [];
           for (const tr of multipleToolResults) {
-            const toolJson = JSON.stringify({ tool: tr.name, input: tr.input }, null, 2);
+            const toolJson = JSON.stringify(
+              { tool: tr.name, input: tr.input },
+              null,
+              2,
+            );
             outputLines.push(formatToolResponse(toolJson));
           }
           text = outputLines.join("\n\n");
@@ -777,13 +907,19 @@ async function main(): Promise<void> {
             text = toolInput.message;
           } else {
             // For other tools, show a formatted result
-            const resultObj = toolResult as { output?: unknown; success?: boolean };
+            const resultObj = toolResult as {
+              output?: unknown;
+              success?: boolean;
+            };
             if (resultObj.output !== undefined) {
-              text = typeof resultObj.output === "string" 
-                ? resultObj.output 
-                : JSON.stringify(resultObj.output, null, 2);
+              text =
+                typeof resultObj.output === "string"
+                  ? resultObj.output
+                  : JSON.stringify(resultObj.output, null, 2);
             } else if (resultObj.success !== undefined) {
-              text = resultObj.success ? "✓ Operation completed successfully" : "✗ Operation failed";
+              text = resultObj.success
+                ? "✓ Operation completed successfully"
+                : "✗ Operation failed";
             } else {
               text = "✓ Done";
             }
@@ -802,8 +938,8 @@ async function main(): Promise<void> {
       }
 
       // Apply syntax highlighting to code blocks (not to JSON tool calls)
-      const highlightedText = text.includes('"tool":') 
-        ? formatToolResponse(text) 
+      const highlightedText = text.includes('"tool":')
+        ? formatToolResponse(text)
         : highlightMarkdown(text);
 
       const inputTokens = countTokens(input);
@@ -844,16 +980,16 @@ async function main(): Promise<void> {
   process.stdout.on("resize", () => {
     clearScreen();
     printHeader(currentProvider, currentModel, cwd, branch);
-    
+
     const recentMsgs = sessionData.messages.slice(-20);
     for (const msg of recentMsgs) {
       process.stdout.write(renderMessage(msg) + "\n");
     }
     process.stdout.write("\n");
-    
+
     const { rows } = getTermSize();
     setScrollRegion(1, rows - FOOTER_HEIGHT);
-    
+
     redrawFooter();
   });
 
@@ -874,9 +1010,8 @@ async function main(): Promise<void> {
     // 1. Shift+Tab OR Ctrl+O cycles mode
     // Node.js identifies Shift+Tab as key.name === "tab" + key.shift === true,
     // or as sequence "\x1b[Z"
-    const isShiftTab = 
-      (key.name === "tab" && key.shift) || 
-      key.sequence === "\x1b[Z";
+    const isShiftTab =
+      (key.name === "tab" && key.shift) || key.sequence === "\x1b[Z";
 
     const isModeShortcut = isShiftTab || (key.ctrl && key.name === "o");
 
@@ -950,7 +1085,10 @@ async function main(): Promise<void> {
     if (key.name === "down") {
       if (historyIdx === -1) return;
       historyIdx--;
-      buffer = historyIdx === -1 ? draft : (inputHistory[inputHistory.length - 1 - historyIdx] ?? "");
+      buffer =
+        historyIdx === -1
+          ? draft
+          : (inputHistory[inputHistory.length - 1 - historyIdx] ?? "");
       cursorPos = buffer.length;
       redrawFooter();
       return;

@@ -8,7 +8,11 @@ import type { DefaultGoalManager } from "@ai-agent/goals";
 import type { DefaultHabitDiscovery } from "@ai-agent/habit-discovery";
 import type { DefaultKnowledgeConsolidation } from "@ai-agent/knowledge-consolidation";
 import type { DefaultMetaCognitionEngine } from "@ai-agent/meta-cognition";
-import type { Provider, ProviderName } from "@ai-agent/providers";
+import type {
+  Provider,
+  ProviderName,
+  RouterPreference,
+} from "@ai-agent/providers";
 import type { SensorManager } from "@ai-agent/sensors";
 import type { LlmProvider } from "@ai-agent/services-core";
 import type { DefaultStrategyLibrary } from "@ai-agent/strategy-library";
@@ -23,8 +27,16 @@ export interface FluxRuntimeConfig {
   readonly provider: ProviderName;
   readonly model: string;
   readonly providerConfigs: Partial<
-    Record<ProviderName, { apiKey?: string; baseUrl?: string }>
+    Record<
+      ProviderName,
+      { apiKey?: string; baseUrl?: string; defaultModel?: string }
+    >
   >;
+  /**
+   * Route each request to the best provider for its inference task.
+   * Defaults to true; set to false to pin every request to `provider`/`model`.
+   */
+  readonly enableModelRouting?: boolean;
   readonly maxMemoryCapacity?: number;
   readonly attentionMinBrainScore?: number;
   readonly enableSelfEvolution?: boolean;
@@ -99,6 +111,14 @@ export interface FluxRuntime {
   onTick(handler: (event: TickEvent) => void): () => void;
   getHistory(): ReadonlyArray<FluxRuntimeMessage>;
   getState(): FluxRuntimeState;
+  /**
+   * Apply the user's model choice from desktop Settings (LLM Source /
+   * Local LLM / Cloud LLM). No-op when model routing is disabled, since a
+   * single pinned provider has nothing to route between.
+   */
+  setRouterPreference(preference: RouterPreference | null): void;
+  /** Current model preference, or null when routing is off / untouched. */
+  getRouterPreference(): RouterPreference | null;
   getStreamingSnapshot(): Promise<{
     readonly state: FluxRuntimeState;
     readonly pipelineResult:

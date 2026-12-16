@@ -5,4 +5,5 @@ export type ProviderName =
   | "ollama"
   | "openrouter"
   | "groq"
-  | "azure-openai";
+  | "azure-openai"
+  | "router";

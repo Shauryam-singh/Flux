@@ -60,6 +60,34 @@ function splitCompoundCommands(input: string): string[] {
   return actionable.length > 0 ? actionable.map((p) => p.trim()) : [input];
 }
 
+// Only worth an extra model round-trip when the input plausibly contains more
+// than one action, or when keywords alone can't tell us which service owns it.
+// Single commands and plain conversation never reach the model intent
+// classifier — the local rules already answered, so the reply is the only LLM
+// call that turn.
+const ACTION_VERB_SOURCE =
+  "open|launch|start|run|close|set|change|create|add|send|search|find|google|take|screenshot|remind|schedule|git|commit|push|pull|edit|write|make|install|deploy|fix|delete|show|play|pause|stop|switch|toggle|enable|disable|download|copy|paste|rename|move";
+
+const ACTION_VERBS = new RegExp(`\\b(${ACTION_VERB_SOURCE})\\b`, "gi");
+const ACTION_VERB = new RegExp(`\\b(${ACTION_VERB_SOURCE})\\b`, "i");
+
+function hasActionVerb(input: string): boolean {
+  return ACTION_VERB.test(input);
+}
+
+function mayNeedLlmIntent(input: string): boolean {
+  // Multiple imperative clauses the local splitter already separated.
+  if (splitCompoundCommands(input).length > 1) return true;
+
+  // Several action verbs, or command separators — likely a compound request
+  // that keyword rules can only partially resolve.
+  const verbs = input.match(ACTION_VERBS);
+  if (verbs && verbs.length >= 2) return true;
+  if (verbs && /[\n;]/.test(input)) return true;
+
+  return false;
+}
+
 // Detect if a task is complex enough to warrant multi-agent orchestration
 function isComplexTask(input: string): boolean {
   const lower = input.toLowerCase();
@@ -130,16 +158,34 @@ export class Orchestrator {
   }
 
   /**
-   * Resolve input to one or more actions using the LLM as the intent
-   * classifier. Falls back to the legacy keyword/regex classifier only when
-   * no provider is available or the model call fails/times out.
+   * Resolve input to one or more actions.
+   *
+   * Deterministic keyword/regex rules run first and cost nothing. The model
+   * based intent classifier is consulted only when local rules can't decide —
+   * multi-command input that needs splitting, or a command-shaped input no
+   * rule matched. Plain chat and greetings therefore make one LLM call (the
+   * reply) instead of two.
    */
   private async resolveActions(
     input: string,
     ctx?: OrchestratorContext,
   ): Promise<ResolvedAction[]> {
-    // ── Primary: model-based intent (also splits multi-command input) ──
-    if (ctx?.provider && !suppressUnsafeIntent(input)) {
+    const fallback = this.registry.get(this.fallbackName);
+
+    // ── Primary: local rules (no LLM round-trip) ──
+    const local = await this.resolveLocalActions(input, ctx);
+    const localIsFallbackOnly = local.every(
+      (action) => action.service === fallback,
+    );
+
+    // ── Secondary: model-based intent, only when local rules can't decide ──
+    const wantsModel =
+      ctx?.provider != null &&
+      !suppressUnsafeIntent(input) &&
+      (mayNeedLlmIntent(input) ||
+        (localIsFallbackOnly && hasActionVerb(input)));
+
+    if (wantsModel && ctx.provider) {
       const services = this.registry.getAll().map((s) => s.name);
       const actions = await classifyIntentsWithLlm(input, ctx.provider, {
         services,
@@ -153,14 +199,21 @@ export class Orchestrator {
         if (resolved.length > 0) return resolved;
         // Model said "just chatting" ([]), or named only unknown services —
         // route straight to chat without a second classification pass.
-        const chat = this.registry.get(this.fallbackName);
-        if (chat) return [{ service: chat, command: input }];
+        if (fallback) return [{ service: fallback, command: input }];
       }
-      // null → LLM unavailable/unparseable, fall through to legacy path
+      // null → LLM unavailable/unparseable, fall through to local path
     }
 
-    // ── Fallback: keyword/regex classifier (no provider / LLM failed) ──
+    if (local.length > 0) return local;
+    if (!fallback) return [];
+    return [{ service: fallback, command: input }];
+  }
 
+  /** Legacy keyword/regex routing for the whole input. */
+  private async resolveLocalActions(
+    input: string,
+    ctx?: OrchestratorContext,
+  ): Promise<ResolvedAction[]> {
     // Build intent context from system context if available
     let intentCtx: IntentContext | undefined;
     if (ctx?.getSystemContext) {
@@ -184,11 +237,7 @@ export class Orchestrator {
       if (service) resolved.push({ service, command: cmd });
     }
 
-    if (resolved.length > 0) return resolved;
-
-    const fallback = this.registry.get(this.fallbackName);
-    if (!fallback) return [];
-    return [{ service: fallback, command: input }];
+    return resolved;
   }
 
   /** Legacy keyword/regex routing for a single command. */

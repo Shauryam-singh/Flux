@@ -14,6 +14,7 @@
 import { readFileSync, statSync, readdirSync } from "node:fs";
 import { extname, basename, resolve, dirname, join, relative } from "node:path";
 import { expandHome } from "@ai-agent/shared";
+import type { InferenceTask } from "@ai-agent/shared";
 import type { Service, ServiceContext, ServiceResponse } from "@ai-agent/services-core";
 
 // ─── File reading helpers ───────────────────────────────────────
@@ -225,7 +226,7 @@ function cleanFilePath(raw: string): string {
 // ─── LLM integration ───────────────────────────────────────────
 
 async function queryLlm(
-  provider: { complete: (opts: { model: string; prompt: string; temperature: number }) => Promise<{ text: string }> } | null,
+  provider: { complete: (opts: { model: string; prompt: string; temperature: number; task?: InferenceTask }) => Promise<{ text: string }> } | null,
   prompt: string,
 ): Promise<string | null> {
   if (!provider) return null;
@@ -234,6 +235,9 @@ async function queryLlm(
       model: "default",
       prompt,
       temperature: 0.3,
+      // File contents stay on the local model — never upload local files to a
+      // cloud provider without explicit consent.
+      task: "private",
     });
     return result.text.trim();
   } catch {

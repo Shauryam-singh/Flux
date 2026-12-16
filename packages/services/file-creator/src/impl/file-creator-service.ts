@@ -21,6 +21,7 @@ import { writeFileSync, mkdirSync, existsSync, readFileSync, readdirSync, statSy
 import { join, dirname, extname, basename, resolve, relative } from "node:path";
 import { homedir } from "node:os";
 import type { Service, ServiceContext, ServiceResponse } from "@ai-agent/services-core";
+import type { InferenceTask } from "@ai-agent/shared";
 
 // ─── File Templates ─────────────────────────────────────────────
 
@@ -677,7 +678,7 @@ function readCodebase(dir: string, maxFiles = 50): string {
 // ─── LLM Integration ────────────────────────────────────────────
 
 async function generateWithLlm(
-  provider: { complete: (opts: { model: string; prompt: string; temperature: number; max_tokens?: number }) => Promise<{ text: string }> } | null,
+  provider: { complete: (opts: { model: string; prompt: string; temperature: number; max_tokens?: number; task?: InferenceTask }) => Promise<{ text: string }> } | null,
   prompt: string,
   temperature = 0.7,
 ): Promise<string | null> {
@@ -688,6 +689,7 @@ async function generateWithLlm(
       prompt,
       temperature,
       max_tokens: 4096,
+      task: "complex",
     });
     return result.text.trim();
   } catch {

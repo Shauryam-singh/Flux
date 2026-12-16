@@ -1,4 +1,5 @@
 import type { Memory } from "@ai-agent/agent";
+import type { InferenceTask } from "@ai-agent/shared";
 
 export interface LlmProvider {
   complete(req: {
@@ -7,6 +8,7 @@ export interface LlmProvider {
     messages?: readonly { role: string; content: string }[];
     temperature?: number;
     maxTokens?: number;
+    task?: InferenceTask;
   }): Promise<{ text: string }>;
 
   completeStream?(
@@ -16,6 +18,7 @@ export interface LlmProvider {
       messages?: readonly { role: string; content: string }[];
       temperature?: number;
       maxTokens?: number;
+      task?: InferenceTask;
     },
     callbacks: {
       onToken?: (token: string) => void;

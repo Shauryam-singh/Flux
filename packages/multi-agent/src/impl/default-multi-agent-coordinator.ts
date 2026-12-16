@@ -281,6 +281,7 @@ Synthesize these results into a single, coherent final response. Combine all out
         model: "default",
         prompt: synthesisPrompt,
         temperature: 0.3,
+        task: "complex",
       });
       return synthesis.text;
     } catch {

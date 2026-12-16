@@ -10,7 +10,13 @@ export type { FluxRuntimeConfig, FluxRuntime } from "@ai-agent/flux-runtime";
 export interface FluxConfig {
   provider: ProviderName;
   model: string;
-  providerConfigs: Partial<Record<ProviderName, { apiKey?: string; baseUrl?: string }>>;
+  providerConfigs: Partial<
+    Record<
+      ProviderName,
+      { apiKey?: string; baseUrl?: string; defaultModel?: string }
+    >
+  >;
+  enableModelRouting?: boolean;
 }
 
 export interface FluxInstance {
@@ -31,6 +37,9 @@ export function createFlux(config: FluxConfig): FluxInstance {
     provider: config.provider,
     model: config.model,
     providerConfigs: config.providerConfigs,
+    ...(config.enableModelRouting !== undefined && {
+      enableModelRouting: config.enableModelRouting,
+    }),
     maxMemoryCapacity: 50,
     attentionMinBrainScore: 40,
     enableSelfEvolution: true,

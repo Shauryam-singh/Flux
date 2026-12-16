@@ -24,10 +24,16 @@ const defaultSettings = {
       defaultModel: "claude-sonnet-4-20250514",
     },
     gemini: {
-      enabled: false,
+      enabled: true,
       apiKey: "",
       baseUrl: "https://generativelanguage.googleapis.com",
-      defaultModel: "gemini-pro",
+      defaultModel: "gemini-3.5-flash",
+    },
+    groq: {
+      enabled: true,
+      apiKey: "",
+      baseUrl: "https://api.groq.com/openai/v1",
+      defaultModel: "openai/gpt-oss-120b",
     },
     ollama: {
       enabled: true,

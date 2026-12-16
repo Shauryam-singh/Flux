@@ -1,6 +1,6 @@
 # Flux — Fully Loaded Universal Expert
 
-An AI operating system that thinks, senses, and acts. Built as a TypeScript monorepo with a 6-phase architecture, 14-stage cognition pipeline, 15+ real-world sensors, 7-type cognitive memory, and deep application-specific automation. Powered by Ollama for fully offline, local AI.
+An AI operating system that thinks, senses, and acts. Built as a TypeScript monorepo with a 6-phase architecture, 14-stage cognition pipeline, 15+ real-world sensors, 7-type cognitive memory, and deep application-specific automation. Runs fully offline on Ollama, with optional task-based routing to Groq and Gemini when API keys are set.
 
 ---
 
@@ -529,7 +529,7 @@ Summaries are marked consumed after the briefing. Stored in `~/.flux/session-sum
 packages/
 ├── shared/                    # Core types, Result<T,E>, EventBus
 ├── config/                    # Configuration management
-├── providers/                 # LLM providers (Ollama, OpenAI, Anthropic)
+├── providers/                 # LLM providers (Ollama, Groq, Gemini, OpenAI, Anthropic) + task router
 ├── router/                    # Request routing with middleware
 ├── tools/                     # 25+ tools (file, git, shell, docker, screen...)
 ├── agent/                     # Agent orchestration
@@ -697,11 +697,44 @@ curl -X POST http://localhost:3141/screen/context \
 
 ---
 
+## Model Routing
+
+Flux routes each request to the cheapest capable provider. Cloud providers are
+only used when their API key is set; everything else degrades to local Ollama.
+
+| Task | Preferred | Fallback |
+|------|-----------|----------|
+| Greetings / simple conversation | Groq (`qwen/qwen3.8-27b`) | OpenRouter → Ollama |
+| Conversation / intent classification | Groq (`openai/gpt-oss-120b`) | Gemini → OpenRouter → Ollama |
+| Complex reasoning | Gemini (`gemini-3.5-flash`) | Groq → OpenRouter → Ollama |
+| Coding | Gemini (`gemini-3.5-flash`) | Groq → OpenRouter → Ollama |
+| Background cognition / summaries | Ollama | — |
+| Private (screen, clipboard, files, email, calendar) | Ollama | — |
+| Offline | Ollama | — |
+
+Set keys in `.env` (see `.env.example`):
+
+```bash
+GROQ_API_KEY=...
+GEMINI_API_KEY=...
+OPENROUTER_API_KEY=...   # optional alternative fallback
+```
+
+Routing is on by default. Set `FLUX_DISABLE_MODEL_ROUTING=1` to pin every
+request to the provider/model selected in the CLI. Private tasks never leave
+the machine regardless of configuration.
+
+---
+
 ## Performance Optimizations
 
+- **Local-first intent classification** — keyword/regex rules answer first; the
+  model is only consulted for multi-command or unmatched requests
 - **Sensor caching** — Fresh sensor data reused within tick window
 - **LLM response cache** — Repeated queries cached
 - **Session summary deferral** — Summarization runs after response
+- **Background LLM throttling** — cognition-pipeline intent prediction and
+  thought generation each run at most once every 5 minutes
 - **Model pre-warming** — Ollama model loaded on startup
 - **num_batch = 1024** — Larger batch for faster inference
 - **Audio preloading** — TTS sentences pre-fetched in background
@@ -775,7 +808,7 @@ scripts/start-brave-cdp.sh    # Linux
 | Language | TypeScript 6+ / Rust |
 | Runtime | Node.js 22+ |
 | Build | Turborepo + tsc |
-| LLM | Ollama (qwen2.5:3b default, qwen2.5:0.5b fast) |
+| LLM | Groq + Gemini (cloud, optional) / Ollama (local) with task routing |
 | Desktop | Tauri v2 (fullscreen, always-on-top) |
 | Frontend | Vanilla JS (JARVIS-inspired dark neon theme) |
 | Voice STT | Whisper (@xenova/transformers) |

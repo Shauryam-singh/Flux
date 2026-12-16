@@ -1,4 +1,5 @@
 import type { Provider, StreamingCallbacks } from "@ai-agent/providers";
+import { classifyInferenceTask, type InferenceTask } from "@ai-agent/shared";
 import type { Tool, ToolCall, ToolRegistry } from "@ai-agent/tools";
 
 import type { Session } from "../session/session.js";
@@ -43,6 +44,7 @@ export class LlmPlanner implements Planner {
       model: this.model,
       prompt: fullPrompt,
       temperature: 0.1,
+      task: taskFor(request),
     });
 
     const parsed = this.parseResponse(response.text);
@@ -75,6 +77,7 @@ export class LlmPlanner implements Planner {
           prompt: fullPrompt,
           temperature: 0.3, // Slightly higher for more creative/detailed responses
           maxTokens: 8192, // Allow very long responses
+          task: taskFor(request),
         },
         {
           onToken: (token) => {
@@ -101,6 +104,7 @@ export class LlmPlanner implements Planner {
         prompt: fullPrompt,
         temperature: 0.3,
         maxTokens: 8192,
+        task: taskFor(request),
       });
 
       callbacks.onToken?.(response.text);
@@ -210,4 +214,15 @@ User says "Set up a Node.js project":
       return { tool: "echo", input: { message: text } };
     }
   }
+}
+
+function taskFor(request: AgentRequest): InferenceTask {
+  const input = request.input as { message?: unknown } | string;
+  const text =
+    typeof input === "string"
+      ? input
+      : typeof input.message === "string"
+        ? input.message
+        : "";
+  return classifyInferenceTask(text);
 }

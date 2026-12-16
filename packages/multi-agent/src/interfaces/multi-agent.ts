@@ -1,10 +1,13 @@
 // ─── LLM Provider (minimal interface to avoid circular deps) ─────
 
+import type { InferenceTask } from "@ai-agent/shared";
+
 export interface LlmProvider {
   complete(req: {
     model: string;
     prompt: string;
     temperature?: number;
+    task?: InferenceTask;
   }): Promise<{ text: string }>;
 }
 

@@ -318,6 +318,7 @@ Respond with ONLY the two sections separated by ===SPLIT===.`;
         model: "default",
         prompt,
         temperature: 0.4,
+        task: "background",
         // Cap the response — spoken text (~120 words) + compact markdown.
         // Without a cap the model generates until it naturally stops,
         // which on CPU takes 50-170s.

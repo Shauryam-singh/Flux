@@ -6,6 +6,7 @@ import type {
   SystemContext,
 } from "@ai-agent/services-core";
 import { detectModelComplexity, classifyResponseType, getMaxTokensForResponseType } from "@ai-agent/services-core";
+import { classifyInferenceTask } from "@ai-agent/shared";
 
 export interface ChatServiceOptions {
   personality?: string;
@@ -346,35 +347,15 @@ export function createChatService(options?: ChatServiceOptions): Service {
     return lines.join("\n");
   }
 
-  // --- Model routing (N=5 hysteresis) ---
-  // Once a complex query triggers 3B, stay on 3B for 5 turns before
-  // allowing fallback to 0.5B. This amortizes cold-load costs and
-  // improves context retention across multi-turn conversations.
-  let currentModel: "0.5b" | "3b" = "0.5b";
-  let turnsOnCurrentModel = 0;
-  const HYSTERESIS_TURNS = 5;
-
-  function resolveModel(input: string): string {
-    // Force model override for benchmarks
+  // --- Model routing ---
+  // The runtime's model router decides provider + model from the inference
+  // task. "default" asks it to use the task table; FLUX_FORCE_MODEL keeps the
+  // old benchmark override working by pinning an explicit model.
+  function resolveModel(_input: string): string {
     const forced = process.env.FLUX_FORCE_MODEL;
     if (forced) return forced;
 
-    const complexity = detectModelComplexity(input);
-    const wants3b = complexity !== "simple";
-
-    if (wants3b) {
-      currentModel = "3b";
-      turnsOnCurrentModel++;
-    } else {
-      if (currentModel === "3b" && turnsOnCurrentModel < HYSTERESIS_TURNS) {
-        turnsOnCurrentModel++;
-      } else {
-        currentModel = "0.5b";
-        turnsOnCurrentModel = 0;
-      }
-    }
-
-    return currentModel === "3b" ? "default" : "qwen2.5:0.5b";
+    return "default";
   }
 
   return {
@@ -412,6 +393,7 @@ export function createChatService(options?: ChatServiceOptions): Service {
       // not just complexity. Factual questions get 80, coding gets 512, etc.
       const responseType = classifyResponseType(input);
       const maxTokens = getMaxTokensForResponseType(responseType);
+      const task = classifyInferenceTask(input);
 
       const response = await ctx.provider.complete({
         model,
@@ -419,6 +401,7 @@ export function createChatService(options?: ChatServiceOptions): Service {
         messages: chatMessages,
         temperature: 0.8,
         maxTokens,
+        task,
       });
       const t4 = Date.now();
       console.log(
@@ -443,6 +426,7 @@ export function createChatService(options?: ChatServiceOptions): Service {
       },
     ): Promise<void> {
       const resolvedModel = resolveModel(input);
+      const task = classifyInferenceTask(input);
       // Extract facts from user message for dynamic memory
       extractFacts(input);
       const [, chatResult] = await Promise.all([
@@ -468,6 +452,7 @@ export function createChatService(options?: ChatServiceOptions): Service {
             messages: chatMessages,
             temperature: 0.8,
             maxTokens,
+            task,
           });
           const reply = response.text.trim();
           await ctx.memory.add("assistant", reply);
@@ -500,6 +485,7 @@ export function createChatService(options?: ChatServiceOptions): Service {
           messages: chatMessages,
           temperature: 0.8,
           maxTokens,
+          task,
         },
         {
           onToken: (token: string) => {
@@ -530,6 +516,7 @@ export function createChatService(options?: ChatServiceOptions): Service {
                   messages: chatMessages,
                   temperature: 0.8,
                   maxTokens: fallbackMaxTokens,
+                  task,
                 });
                 const fallback = response2.text.trim();
                 await ctx.memory.add("assistant", fallback);

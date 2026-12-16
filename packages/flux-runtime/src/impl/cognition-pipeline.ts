@@ -19,6 +19,7 @@
  */
 
 import type { AttentionManager, Observation } from "@ai-agent/attention";
+import type { InferenceTask } from "@ai-agent/shared";
 import type { Blocker, Goal, GoalManager } from "@ai-agent/goals";
 import type {
   CognitionResult,
@@ -55,6 +56,7 @@ export class CognitionPipeline {
       prompt: string;
       temperature?: number;
       maxTokens?: number;
+      task?: InferenceTask;
     }): Promise<{ text: string }>;
   };
   private attention: AttentionManager;
@@ -76,6 +78,7 @@ export class CognitionPipeline {
         prompt: string;
         temperature?: number;
         maxTokens?: number;
+        task?: InferenceTask;
       }): Promise<{ text: string }>;
     },
     attention: AttentionManager,
@@ -475,6 +478,7 @@ export class CognitionPipeline {
       model: "default",
       temperature: 0.2,
       maxTokens: 120,
+      task: "background",
       prompt: `You are Flux, an AI's cognitive system. Predict what the user is likely to do next.
 
 Current state:

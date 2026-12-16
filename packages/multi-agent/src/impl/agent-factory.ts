@@ -86,6 +86,7 @@ export class AgentFactory {
             model: MODEL,
             prompt: fullPrompt,
             temperature: 0.3,
+            task: "complex",
           });
 
           const responseText = response.text;
@@ -175,6 +176,7 @@ Respond with ONLY a JSON object (no markdown, no extra text):
       model: MODEL,
       prompt,
       temperature: 0.2,
+      task: "complex",
     });
 
     const cleaned = response.text
@@ -262,6 +264,7 @@ Respond with ONLY a JSON array of subtasks (no markdown):
       model: MODEL,
       prompt,
       temperature: 0.2,
+      task: "complex",
     });
 
     const cleaned = response.text

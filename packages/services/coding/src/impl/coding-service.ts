@@ -97,6 +97,7 @@ export function createCodingService(options: CodingServiceOptions): Service {
         model: "default",
         prompt,
         temperature: 0.3,
+        task: "coding",
       });
 
       const text = response.text.trim();

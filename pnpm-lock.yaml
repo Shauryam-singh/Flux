@@ -203,6 +203,9 @@ importers:
       '@ai-agent/services-system':
         specifier: workspace:*
         version: link:../../packages/services/system
+      '@ai-agent/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@ai-agent/simulation-engine':
         specifier: workspace:*
         version: link:../../packages/simulation-engine

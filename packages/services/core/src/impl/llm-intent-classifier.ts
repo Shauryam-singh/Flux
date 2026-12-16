@@ -267,6 +267,7 @@ export async function classifyIntentsWithLlm(
         messages,
         temperature: 0,
         maxTokens: INTENT_MAX_TOKENS,
+        task: "intent",
       }),
       timeout,
     ]);

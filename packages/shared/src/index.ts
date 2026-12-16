@@ -9,6 +9,7 @@ export * from "./fs/paths.js";
 
 export * from "./memory/memory-store.js";
 
+export * from "./model/inference-task.js";
 export * from "./model/language-model.js";
 
 export * from "./provider/provider.js";

@@ -326,6 +326,7 @@ export function createCalendarService(): Service {
               model: "default",
               prompt: `Help me prepare for this meeting. Provide a brief prep checklist:\n\n${prep}`,
               temperature: 0.5,
+              task: "private",
             });
             prep += `\n\nPrep notes:\n${summary.text}`;
           }

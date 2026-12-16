@@ -2,7 +2,7 @@
 // FLUX APP — Main entry point, mode switching, voice, command palette
 // ═══════════════════════════════════════════════════════════════
 
-import { startGraph, startParticles, stopGraph, updateGraphFromThoughts } from "./animations.js";
+import { startGraph, startParticles, stopGraph, stopParticles, updateGraphFromThoughts } from "./animations.js";
 import * as UI from "./components.js";
 import { on, startDataEngine, state, fetchInitialState, fetchStartupData, startWeatherPolling, logActivity, setSystemStatus } from "./data.js";
 
@@ -50,6 +50,15 @@ function setMode(mode) {
     fetchInitialGraphData();
   } else {
     stopGraph();
+  }
+
+  // The HUD and dashboard paint an opaque background over the particle
+  // canvas, so keep that 60fps fullscreen loop paused there. It only shows
+  // through in dormant mode.
+  if (mode === "dormant") {
+    startParticles();
+  } else {
+    stopParticles();
   }
 
   resizeWindow(mode);
@@ -116,20 +125,33 @@ function setOrbState(orbState) {
   }
 }
 
+// Skip redundant window round-trips: setMode can fire repeatedly for the
+// same mode, and each setSize/center is a IPC + WM negotiation.
+let lastResizedMode = null;
+
 async function resizeWindow(mode) {
   if (!window.__TAURI_INTERNALS__) {
     console.log("[Flux] Not in Tauri, skipping resize");
     return;
   }
+  if (lastResizedMode === mode) return;
+  lastResizedMode = mode;
   try {
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     const win = getCurrentWindow();
-
     const SIZES = {
       boot: { width: 480, height: 720 },
       dormant: { width: 140, height: 140 },
-      hud: { width: 1920, height: 1080 },
-      dashboard: { width: 1920, height: 1080 },
+      // Fill the screen rather than assuming 1920x1080 — a window larger
+      // than the display gets clipped and is impossible to reach.
+      hud: {
+        width: window.screen.availWidth || 1920,
+        height: window.screen.availHeight || 1080,
+      },
+      dashboard: {
+        width: window.screen.availWidth || 1920,
+        height: window.screen.availHeight || 1080,
+      },
     };
     const s = SIZES[mode] || SIZES.dormant;
 
@@ -602,6 +624,15 @@ function preloadSentenceAudio(text) {
     .then((resp) => (resp.ok ? resp.blob() : null))
     .then((blob) => {
       if (blob && blob.size > 100) {
+        // Blob URLs are never collected on their own — evict oldest entries
+        // so long sessions don't grow an unbounded list of live blobs.
+        if (preloadedAudio.size >= 40) {
+          const oldest = preloadedAudio.keys().next().value;
+          if (oldest !== undefined) {
+            URL.revokeObjectURL(preloadedAudio.get(oldest));
+            preloadedAudio.delete(oldest);
+          }
+        }
         preloadedAudio.set(clean, URL.createObjectURL(blob));
       }
     })
@@ -735,6 +766,7 @@ async function speakTextSequential(text) {
 
 async function speakText(text) {
   if (!text) return;
+  if (window.__FLUX_TTS_OFF__) return;
 
   // Stop any existing speech first
   stopSpeaking();
@@ -1528,7 +1560,13 @@ function switchTab(tabName) {
     if (state.thoughts.length === 0) {
       fetchInitialGraphData();
     }
-  } else if (tabName === "goals") {
+  } else {
+    // Leaving the graph tab must stop its render loop — otherwise it keeps
+    // redrawing a display:none canvas at 60fps forever.
+    stopGraph();
+  }
+
+  if (tabName === "goals") {
     fetchAndRenderGoals();
     // Auto-refresh goals every 5 seconds
     activeTabRefreshInterval = setInterval(() => {
@@ -1946,7 +1984,6 @@ async function init() {
   initEventListeners();
   initDrag();
   startDataEngine();
-  startParticles();
   setMode("hud");
   logActivity("System online");
 
@@ -1962,6 +1999,9 @@ async function init() {
   // Fetch startup data (sensors, weather, model)
   fetchStartupData();
   startWeatherPolling();
+
+  // Apply stored LLM Source / model choices to the backend router
+  UI.pushModelConfig();
 
   // Start uptime timer
   startUptimeTimer();

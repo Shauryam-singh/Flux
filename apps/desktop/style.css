@@ -64,7 +64,9 @@ html, body {
   font-size: 13px;
   line-height: 1.5;
   color: var(--text);
-  background: transparent;
+  /* Opaque: the window is no longer transparent (WebKitGTK drops the
+     surface of transparent fullscreen windows on alt-tab). */
+  background: var(--bg-deep);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   user-select: none;
@@ -2458,9 +2460,30 @@ ul, ol {
   border: 1px solid var(--border);
   outline: none;
   cursor: pointer;
+  /* Tell WebKit to render form controls (incl. the popup list) dark. */
+  color-scheme: dark;
 }
 .settings-select:focus {
   border-color: var(--accent-dim);
+}
+/* Dropdown popup — WebKitGTK uses native menus, so style them explicitly
+   to avoid the default white background. */
+.settings-select option,
+.settings-select optgroup {
+  background: #141922;
+  color: var(--text);
+}
+.settings-select option:checked,
+.settings-select option:hover,
+.settings-select option:focus {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+.settings-select optgroup {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--accent);
+  background: #0f131a;
 }
 .settings-range {
   width: 120px;

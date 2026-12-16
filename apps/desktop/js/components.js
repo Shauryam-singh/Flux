@@ -831,7 +831,15 @@ export function renderSettingsDetail() {
       <div class="settings-section">
         <h3 class="settings-section-title">Model</h3>
         <div class="settings-row">
-          <label class="settings-label">LLM Model</label>
+          <label class="settings-label">LLM Source</label>
+          <select id="setting-llm-source" class="settings-select">
+            <option value="auto" ${settings.llmSource === "auto" ? "selected" : ""}>Auto (route by task)</option>
+            <option value="local" ${settings.llmSource === "local" ? "selected" : ""}>Local only (Ollama)</option>
+            <option value="cloud" ${settings.llmSource === "cloud" ? "selected" : ""}>Cloud only</option>
+          </select>
+        </div>
+        <div class="settings-row" id="row-local-llm">
+          <label class="settings-label">Local LLM</label>
           <select id="setting-model" class="settings-select">
             <option value="qwen3:4b" ${settings.model === "qwen3:4b" ? "selected" : ""}>qwen3:4b</option>
             <option value="qwen2.5-coder:7b" ${settings.model === "qwen2.5-coder:7b" ? "selected" : ""}>qwen2.5-coder:7b</option>
@@ -840,6 +848,24 @@ export function renderSettingsDetail() {
             <option value="llama3.1:8b" ${settings.model === "llama3.1:8b" ? "selected" : ""}>llama3.1:8b</option>
             <option value="llama3.1:70b" ${settings.model === "llama3.1:70b" ? "selected" : ""}>llama3.1:70b</option>
             <option value="deepseek-coder:6.7b" ${settings.model === "deepseek-coder:6.7b" ? "selected" : ""}>deepseek-coder:6.7b</option>
+          </select>
+        </div>
+        <div class="settings-row" id="row-cloud-llm">
+          <label class="settings-label">Cloud LLM</label>
+          <select id="setting-cloud-model" class="settings-select">
+            <optgroup label="Google Gemini">
+              <option value="gemini:gemini-3.5-flash" ${settings.cloudModel === "gemini:gemini-3.5-flash" ? "selected" : ""}>gemini-3.5-flash</option>
+              <option value="gemini:gemini-3.5-flash-lite" ${settings.cloudModel === "gemini:gemini-3.5-flash-lite" ? "selected" : ""}>gemini-3.5-flash-lite</option>
+            </optgroup>
+            <optgroup label="Groq">
+              <option value="groq:openai/gpt-oss-120b" ${settings.cloudModel === "groq:openai/gpt-oss-120b" ? "selected" : ""}>openai/gpt-oss-120b</option>
+              <option value="groq:qwen/qwen3.8-27b" ${settings.cloudModel === "groq:qwen/qwen3.8-27b" ? "selected" : ""}>qwen/qwen3.8-27b</option>
+              <option value="groq:openai/gpt-oss-20b" ${settings.cloudModel === "groq:openai/gpt-oss-20b" ? "selected" : ""}>openai/gpt-oss-20b</option>
+            </optgroup>
+            <optgroup label="OpenRouter">
+              <option value="openrouter:openai/gpt-4.1" ${settings.cloudModel === "openrouter:openai/gpt-4.1" ? "selected" : ""}>openai/gpt-4.1</option>
+              <option value="openrouter:anthropic/claude-sonnet-4" ${settings.cloudModel === "openrouter:anthropic/claude-sonnet-4" ? "selected" : ""}>claude-sonnet-4</option>
+            </optgroup>
           </select>
         </div>
         <div class="settings-row">
@@ -953,6 +979,23 @@ export function renderSettingsDetail() {
       volVal.textContent = Math.round(parseFloat(volSlider.value) * 100) + "%";
     });
 
+  // LLM Source — show/hide the local vs cloud model dropdowns
+  const sourceSel = document.getElementById("setting-llm-source");
+  const localRow = document.getElementById("row-local-llm");
+  const cloudRow = document.getElementById("row-cloud-llm");
+  const syncSourceRows = () => {
+    const src = sourceSel?.value || "auto";
+    if (localRow) localRow.style.display = src === "cloud" ? "none" : "";
+    if (cloudRow) cloudRow.style.display = src === "local" ? "none" : "";
+  };
+  if (sourceSel) {
+    sourceSel.addEventListener("change", syncSourceRows);
+    syncSourceRows();
+  }
+
+  // Swap the static model lists for the providers' live catalogues
+  populateModelSelects();
+
   // Voice test button
   const testBtn = document.getElementById("settings-voice-test");
   if (testBtn) {
@@ -1008,6 +1051,11 @@ export function renderSettingsDetail() {
         ),
         model:
           document.getElementById("setting-model")?.value || "qwen3:4b",
+        llmSource:
+          document.getElementById("setting-llm-source")?.value || "auto",
+        cloudModel:
+          document.getElementById("setting-cloud-model")?.value ||
+          "gemini:gemini-3.5-flash",
         ollamaUrl:
           document.getElementById("setting-ollama-url")?.value ||
           "http://localhost:11434",
@@ -1048,6 +1096,8 @@ export function renderSettingsDetail() {
           volume: newSettings.volume,
         }),
       );
+      // Apply the model choice to the backend router right away
+      pushModelConfig(newSettings);
       showToast("Settings saved", "success", 2000);
     });
   }
@@ -1058,6 +1108,7 @@ export function renderSettingsDetail() {
     resetBtn.addEventListener("click", () => {
       localStorage.removeItem("flux-settings");
       localStorage.removeItem("flux-voice-settings");
+      pushModelConfig(); // back to defaults (auto / task table)
       renderSettingsDetail();
       showToast("Settings reset to defaults", "info", 2000);
     });
@@ -1072,6 +1123,8 @@ function getStoredSettings() {
     pitch: 0.9,
     volume: 1.0,
     model: "qwen3:4b",
+    llmSource: "auto",
+    cloudModel: "gemini:gemini-3.5-flash",
     ollamaUrl: "http://localhost:11434",
     tickInterval: "5000",
     particles: true,
@@ -1089,6 +1142,133 @@ function getStoredSettings() {
   } catch {
     return defaults;
   }
+}
+
+/**
+ * Push the model-routing settings (LLM Source / Local LLM / Cloud LLM) to
+ * the API so the backend router actually applies them — the selects only
+ * change routing if they reach `POST /config`.
+ *
+ * Fire-and-forget: the UI never waits on the backend. Retries once after 3s
+ * because the app can come up before the API server is listening.
+ */
+export function pushModelConfig(settings, retry = true) {
+  const s = settings || getStoredSettings();
+  fetch(`${API}/config`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      llmSource: s.llmSource || "auto",
+      cloudModel: s.cloudModel || "",
+      model: s.model || "",
+    }),
+  })
+    .then((r) => {
+      if (!r.ok) throw new Error(`config ${r.status}`);
+    })
+    .catch(() => {
+      if (retry) setTimeout(() => pushModelConfig(s, false), 3000);
+    });
+}
+
+const PROVIDER_LABELS = {
+  gemini: "Google Gemini",
+  groq: "Groq",
+  openrouter: "OpenRouter",
+  ollama: "Ollama (local)",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  "azure-openai": "Azure OpenAI",
+};
+
+/**
+ * Replace the hardcoded Local LLM / Cloud LLM options with the live model
+ * catalogue from `GET /config/models`, so Settings can never offer a model
+ * the provider has retired (Groq and Gemini both rotate model IDs).
+ *
+ * Silently keeps the static list when the API is unreachable or a provider
+ * returns nothing — a broken catalogue must not empty the dropdown.
+ */
+export async function populateModelSelects() {
+  let catalog;
+  try {
+    const response = await fetch(`${API}/config/models`);
+    if (!response.ok) return;
+    catalog = await response.json();
+  } catch {
+    return;
+  }
+
+  const providers = Array.isArray(catalog?.providers) ? catalog.providers : [];
+  if (providers.length === 0) return;
+
+  const settings = getStoredSettings();
+  fillModelSelect(
+    "setting-model",
+    providers.filter((entry) => entry.local === true),
+    settings.model,
+    "No Ollama models installed — run: ollama pull qwen3:4b",
+  );
+  fillModelSelect(
+    "setting-cloud-model",
+    providers.filter((entry) => entry.local !== true),
+    settings.cloudModel,
+  );
+}
+
+function fillModelSelect(selectId, entries, current, emptyLabel) {
+  const select = document.getElementById(selectId);
+  if (!select) return;
+  // Provider missing from the pool (API down, no key) — keep the static list.
+  if (entries.length === 0) return;
+
+  const options = [];
+  for (const entry of entries) {
+    for (const model of Array.isArray(entry.models) ? entry.models : []) {
+      // Local models are addressed by name; cloud ones are "provider:model".
+      const value = entry.local === true ? model : `${entry.provider}:${model}`;
+      options.push({ value, label: model, provider: entry.provider });
+    }
+  }
+  if (options.length === 0) {
+    // The provider answered but has nothing to offer (e.g. Ollama with an
+    // empty model store) — say so rather than listing models that would fail.
+    if (emptyLabel) {
+      select.innerHTML = `<option value="" selected>${escapeHtml(emptyLabel)}</option>`;
+    }
+    return;
+  }
+
+  const groups = new Map();
+  for (const option of options) {
+    if (!groups.has(option.provider)) groups.set(option.provider, []);
+    groups.get(option.provider).push(option);
+  }
+
+  const isSelected = (value) => value === current;
+  const renderOption = (option) =>
+    `<option value="${escapeHtml(option.value)}" ${isSelected(option.value) ? "selected" : ""}>${escapeHtml(option.label)}</option>`;
+
+  const html = [];
+  // Keep a saved choice that the provider no longer lists instead of
+  // silently switching the user to a different model.
+  if (current && !options.some((option) => option.value === current)) {
+    html.push(
+      `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)} (saved)</option>`,
+    );
+  }
+
+  if (groups.size > 1) {
+    for (const [provider, list] of groups) {
+      html.push(
+        `<optgroup label="${escapeHtml(PROVIDER_LABELS[provider] || provider)}">${list.map(renderOption).join("")}</optgroup>`,
+      );
+    }
+  } else {
+    for (const list of groups.values()) html.push(list.map(renderOption).join(""));
+  }
+
+  select.innerHTML = html.join("");
 }
 
 // ─── Voice Recording Indicator ───

@@ -203,8 +203,68 @@ fn base64_encode(data: &[u8]) -> String {
     result
 }
 
+/// WebKit's HTML5 audio needs GStreamer's `autoaudiosink`
+/// (gst-plugins-good). When it's missing, WebKit hits a NULL sink, emits
+/// GLib criticals and abort()s the renderer — the main process survives but
+/// the window is left frozen. If the system doesn't ship the plugin, point
+/// GStreamer at our bundled copy. WebKitWebProcess inherits this env var
+/// because it is spawned after this runs.
+fn ensure_gst_audio_plugins() {
+    let bundled = std::env::var_os("FLUX_GST_PLUGIN_DIR")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| {
+                std::path::PathBuf::from(home).join(".flux/gst-plugins")
+            })
+        })
+        .filter(|dir| dir.join("libgstautodetect.so").exists());
+
+    if let Some(dir) = bundled {
+        let dir_str = dir.to_string_lossy().into_owned();
+        match std::env::var("GST_PLUGIN_PATH") {
+            Ok(existing)
+                if !existing.is_empty()
+                    && !existing.split(':').any(|p| p == dir_str) =>
+            {
+                std::env::set_var(
+                    "GST_PLUGIN_PATH",
+                    format!("{dir_str}:{existing}"),
+                );
+            }
+            Ok(_) => {}
+            Err(_) => std::env::set_var("GST_PLUGIN_PATH", &dir_str),
+        }
+        return;
+    }
+
+    // No bundled plugin and no obvious system copy — warn once so the
+    // freeze is diagnosable from the dev log.
+    let system_has = ["libgstautodetect.so"]
+        .iter()
+        .any(|name| {
+            ["/usr/lib", "/usr/lib64", "/usr/local/lib"]
+                .iter()
+                .any(|prefix| {
+                    std::path::Path::new(prefix)
+                        .join("gstreamer-1.0")
+                        .join(name)
+                        .exists()
+                })
+        });
+    if !system_has {
+        eprintln!(
+            "[flux] autoaudiosink not found — HTML5 audio may crash the \
+             webview. Install gst-plugins-good (e.g. `sudo pacman -S \
+             gst-plugins-good`) or populate ~/.flux/gst-plugins/"
+        );
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Must happen before the webview spawns so WebKitWebProcess inherits it.
+    ensure_gst_audio_plugins();
+
     let api_state = ApiState {
         api_url: Mutex::new("http://localhost:3141".to_string()),
     };
@@ -225,8 +285,11 @@ pub fn run() {
             speak,
         ])
         .setup(|app| {
-            // System tray
-            let _tray = TrayIconBuilder::new()
+            // System tray. An iconless tray icon makes libayatana-appindicator
+            // emit GLib-GObject criticals (NULL instance + failed
+            // g_signal_connect_data) and can destabilise the webview, so always
+            // attach the app icon.
+            let mut tray = TrayIconBuilder::new()
                 .tooltip("Flux Assistant")
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click {
@@ -238,11 +301,17 @@ pub fn run() {
                         let app = tray.app_handle();
                         if let Some(window) = app.get_webview_window("main") {
                             let _ = window.show();
+                            let _ = window.unminimize();
                             let _ = window.set_focus();
                         }
                     }
-                })
-                .build(app)?;
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+
+            let _tray = tray.build(app)?;
 
             // Minimize to tray on close
             if let Some(window) = app.get_webview_window("main") {

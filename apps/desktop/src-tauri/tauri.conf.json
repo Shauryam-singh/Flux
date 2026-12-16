@@ -14,10 +14,13 @@
     "windows": [
       {
         "title": "Flux",
-        "fullscreen": true,
+        "width": 1920,
+        "height": 1080,
+        "center": true,
         "resizable": true,
         "decorations": false,
-        "transparent": true,
+        "transparent": false,
+        "backgroundColor": "#090B10",
         "alwaysOnTop": false
       }
     ],

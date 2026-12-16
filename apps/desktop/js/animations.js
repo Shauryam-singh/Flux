@@ -121,11 +121,28 @@ export function startParticles() {
 export function stopParticles() {
   active = false;
   if (animFrame) cancelAnimationFrame(animFrame);
+  animFrame = null;
   particles = [];
   if (ctx && canvas) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   }
 }
+
+// Pause all canvas render loops while the window is hidden/occluded. Without
+// this WebKit keeps compositing a fullscreen canvas in the background, which
+// is what eventually wedges the window.
+function pauseWhenHidden() {
+  if (document.hidden) {
+    if (animFrame) cancelAnimationFrame(animFrame);
+    animFrame = null;
+    if (graphAnimFrame) cancelAnimationFrame(graphAnimFrame);
+    graphAnimFrame = null;
+  } else {
+    if (active && !animFrame) animate();
+    if (graphActive && !graphAnimFrame) animateGraph();
+  }
+}
+document.addEventListener("visibilitychange", pauseWhenHidden);
 
 // ─── Thought Graph Renderer — Real-time from SSE with force layout ───
 

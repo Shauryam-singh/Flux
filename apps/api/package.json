@@ -12,6 +12,7 @@
     "@ai-agent/agent": "workspace:*",
     "@ai-agent/config": "workspace:*",
     "@ai-agent/providers": "workspace:*",
+    "@ai-agent/shared": "workspace:*",
     "@ai-agent/tools": "workspace:*",
     "@ai-agent/services-core": "workspace:*",
     "@ai-agent/services-chat": "workspace:*",

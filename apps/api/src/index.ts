@@ -1,18 +1,48 @@
 import { createServer } from "node:http";
+import {
+  type AutomationCallbacks,
+  AutomationEngine,
+  analyzeScreenContext,
+} from "@ai-agent/automation";
 import { createFlux, type FluxConfig } from "@ai-agent/cli/flux";
+import { loadFluxEnv } from "@ai-agent/config";
+import type {
+  LlmSource,
+  ModelRouter,
+  ProviderName,
+  RouterPreference,
+  RoutingTarget,
+} from "@ai-agent/providers";
+import { classifyInferenceTask } from "@ai-agent/shared";
 import { WhisperEngine } from "@ai-agent/voice-stt";
 import { PiperEngine } from "@ai-agent/voice-tts";
-import { AutomationEngine, type AutomationCallbacks } from "@ai-agent/automation";
-import { analyzeScreenContext } from "@ai-agent/automation";
+
+// Load the repository `.env` before any provider is constructed: the API runs
+// from `apps/api` while the keys live in the root `.env`.
+loadFluxEnv();
 
 const PORT = parseInt(process.env.FLUX_API_PORT ?? "3141", 10);
 
 const fluxConfig: FluxConfig = {
-  provider: "ollama",
-  model: "qwen2.5:0.5b",
+  // Route by task: Groq for chat, Gemini for complex/coding, Ollama for
+  // background and private work. Providers without keys are skipped.
+  provider: "router",
+  model: process.env.FLUX_MODEL ?? "qwen2.5:0.5b",
+  enableModelRouting: process.env.FLUX_DISABLE_MODEL_ROUTING !== "1",
   providerConfigs: {
     ollama: {
       baseUrl: process.env.OLLAMA_BASE_URL ?? "http://localhost:11434",
+      defaultModel: process.env.OLLAMA_MODEL ?? "qwen2.5:0.5b",
+    },
+    groq: {
+      baseUrl: process.env.GROQ_BASE_URL ?? "https://api.groq.com/openai/v1",
+      defaultModel: process.env.GROQ_MODEL ?? "openai/gpt-oss-120b",
+    },
+    gemini: {
+      baseUrl:
+        process.env.GEMINI_BASE_URL ??
+        "https://generativelanguage.googleapis.com",
+      defaultModel: process.env.GEMINI_MODEL ?? "gemini-3.5-flash",
     },
   },
 };
@@ -22,10 +52,14 @@ const flux = createFlux(fluxConfig);
 // ─── Automation Engine (behavior learning, context profiles, proactive suggestions) ──
 const automationCallbacks: AutomationCallbacks = {
   onModeChange: (mode, profile) => {
-    console.log(`[automation] Mode changed: ${mode}${profile ? ` (profile: ${profile.name})` : ""}`);
+    console.log(
+      `[automation] Mode changed: ${mode}${profile ? ` (profile: ${profile.name})` : ""}`,
+    );
   },
   onSuggestion: (suggestion) => {
-    console.log(`[automation] Suggestion: ${suggestion.title} (confidence: ${suggestion.confidence})`);
+    console.log(
+      `[automation] Suggestion: ${suggestion.title} (confidence: ${suggestion.confidence})`,
+    );
   },
 };
 const automation = new AutomationEngine(undefined, automationCallbacks);
@@ -130,6 +164,74 @@ function sendJson(
   res.end(JSON.stringify(data));
 }
 
+const VALID_SOURCES = new Set(["auto", "local", "cloud"]);
+
+/**
+ * Catalogue entries that are not chat models: speech-to-text, text-to-speech,
+ * image, embedding, moderation and classifier endpoints. They show up in the
+ * provider `/models` lists but would fail a completion request if someone
+ * picked them in Settings.
+ */
+const NON_CHAT_MODEL =
+  /whisper|prompt-guard|embedding|transcribe|tts|image|audio|lyria|nano-banana|orpheus|moderation|guard|rerank|deep-research|antigravity|robotics|computer-use|\baqa\b/i;
+
+function isChatModel(model: string): boolean {
+  return !NON_CHAT_MODEL.test(model);
+}
+
+/**
+ * Translate the desktop Settings payload (`{ llmSource, cloudModel, model }`)
+ * into a router preference. `cloudModel` is the select value
+ * `"provider:model"`; `model` is the chosen Ollama model.
+ *
+ * Unknown providers are not rejected here — the router ignores any target
+ * whose provider isn't configured, so a stale dropdown entry degrades to the
+ * task table instead of failing the request.
+ */
+function buildRouterPreference(raw: Record<string, unknown>): RouterPreference {
+  const source = raw.llmSource ?? "auto";
+  if (typeof source !== "string" || !VALID_SOURCES.has(source)) {
+    throw new Error(`llmSource must be one of: auto, local, cloud`);
+  }
+
+  // Built mutable, returned as the readonly RouterPreference.
+  const preference: {
+    source: LlmSource;
+    cloudTarget?: RoutingTarget;
+    localModel?: string;
+  } = { source: source as LlmSource };
+
+  if (typeof raw.cloudModel === "string" && raw.cloudModel.includes(":")) {
+    const separator = raw.cloudModel.indexOf(":");
+    const provider = raw.cloudModel.slice(0, separator);
+    const model = raw.cloudModel.slice(separator + 1);
+    if (provider !== "router" && provider !== "" && model !== "") {
+      preference.cloudTarget = {
+        provider: provider as ProviderName,
+        model,
+      };
+    }
+  }
+
+  if (typeof raw.model === "string" && raw.model.trim() !== "") {
+    preference.localModel = raw.model.trim();
+  }
+
+  return preference;
+}
+
+function describePreference(preference: RouterPreference | null): string {
+  if (preference == null) return "auto (task table)";
+  const parts = [`source=${preference.source}`];
+  if (preference.cloudTarget) {
+    parts.push(
+      `cloud=${preference.cloudTarget.provider}:${preference.cloudTarget.model}`,
+    );
+  }
+  if (preference.localModel) parts.push(`local=${preference.localModel}`);
+  return parts.join(" ");
+}
+
 function wavToFloat32(buffer: Buffer): Float32Array {
   if (buffer.length < 44) return new Float32Array(0);
   const dataOffset = 44;
@@ -157,6 +259,65 @@ const server = createServer(async (req, res) => {
 
   if (req.method === "GET" && req.url === "/health") {
     sendJson(res, 200, { status: "ok", version: "0.1.0" });
+    return;
+  }
+
+  // ─── Model routing preference (desktop Settings → LLM Source) ───
+  if (req.method === "GET" && req.url === "/config/models") {
+    try {
+      const router = flux.runtime.provider as Partial<ModelRouter>;
+      const catalog =
+        typeof router.listProviderModels === "function"
+          ? await router.listProviderModels()
+          : [];
+
+      sendJson(res, 200, {
+        providers: catalog.map((entry) => ({
+          provider: entry.provider,
+          local: entry.local,
+          models: entry.models.filter(isChatModel),
+        })),
+      });
+    } catch (err) {
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/config") {
+    const preference = flux.runtime.getRouterPreference();
+    sendJson(res, 200, {
+      llmSource: preference?.source ?? "auto",
+      cloudModel: preference?.cloudTarget
+        ? `${preference.cloudTarget.provider}:${preference.cloudTarget.model}`
+        : null,
+      localModel: preference?.localModel ?? null,
+    });
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/config") {
+    try {
+      const body = await parseBody(req);
+      const raw = JSON.parse(body.toString() || "{}") as Record<string, unknown>;
+      const preference = buildRouterPreference(raw);
+      flux.runtime.setRouterPreference(preference);
+      console.log(`[config] router preference → ${describePreference(preference)}`);
+      sendJson(res, 200, {
+        ok: true,
+        llmSource: preference?.source ?? "auto",
+        cloudModel: preference?.cloudTarget
+          ? `${preference.cloudTarget.provider}:${preference.cloudTarget.model}`
+          : null,
+        localModel: preference?.localModel ?? null,
+      });
+    } catch (err) {
+      sendJson(res, 400, {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
     return;
   }
 
@@ -196,9 +357,7 @@ const server = createServer(async (req, res) => {
             res.end();
           },
           onError: (error: Error) => {
-            res.write(
-              `data: ${JSON.stringify({ error: error.message })}\n\n`,
-            );
+            res.write(`data: ${JSON.stringify({ error: error.message })}\n\n`);
             res.end();
           },
           onStatus: (status: string) => {
@@ -209,16 +368,25 @@ const server = createServer(async (req, res) => {
         // Legacy fallback path
         await flux.session.memory.add("user", message);
         const history = await flux.session.memory.history();
-        const messages = history.map((m) => `${m.role}: ${m.content}`).join("\n");
+        const messages = history
+          .map((m) => `${m.role}: ${m.content}`)
+          .join("\n");
         const prompt = `You are Flux — not a chatbot. You're a friend. Talk like a real person — casual, natural, witty. Match the user's energy. No "As an AI..." or "I'd be happy to help!" Just be genuine.\n\nConversation:\n${messages}\n\nFlux:`;
 
-        if (flux.runtime.provider.completeStream) {
-          await flux.runtime.provider.completeStream(
-            { model: flux.model, prompt, temperature: 0.7 },
+        if (flux.llmProvider.completeStream) {
+          await flux.llmProvider.completeStream(
+            {
+              model: "default",
+              prompt,
+              temperature: 0.7,
+              task: classifyInferenceTask(prompt),
+            },
             {
               onToken: (token: string) => {
                 fullText += token;
-                res.write(`data: ${JSON.stringify({ token, done: false })}\n\n`);
+                res.write(
+                  `data: ${JSON.stringify({ token, done: false })}\n\n`,
+                );
               },
               onDone: async () => {
                 await flux.session.memory.add("assistant", fullText);
@@ -237,9 +405,10 @@ const server = createServer(async (req, res) => {
           );
         } else {
           const response = await flux.llmProvider.complete({
-            model: flux.model,
+            model: "default",
             prompt,
             temperature: 0.7,
+            task: classifyInferenceTask(prompt),
           });
           fullText = response.text;
           await flux.session.memory.add("assistant", fullText);
@@ -297,7 +466,9 @@ const server = createServer(async (req, res) => {
     // Subscribe to proactive messages — forward as SSE events
     const unsubscribeProactive = flux.runtime.onProactiveMessage((msgJson) => {
       try {
-        res.write(`data: ${JSON.stringify({ type: "proactive_message", ...JSON.parse(msgJson) })}\n\n`);
+        res.write(
+          `data: ${JSON.stringify({ type: "proactive_message", ...JSON.parse(msgJson) })}\n\n`,
+        );
       } catch {
         // Best-effort
       }
@@ -306,7 +477,9 @@ const server = createServer(async (req, res) => {
     // Subscribe to proactive speech — forward as SSE event with TTS URL
     const unsubscribeSpeak = flux.runtime.onProactiveSpeak((text: string) => {
       try {
-        res.write(`data: ${JSON.stringify({ type: "proactive_speak", text, timestamp: Date.now() })}\n\n`);
+        res.write(
+          `data: ${JSON.stringify({ type: "proactive_speak", text, timestamp: Date.now() })}\n\n`,
+        );
       } catch {
         // Best-effort
       }
@@ -523,7 +696,9 @@ const server = createServer(async (req, res) => {
 
       // Find the suggestion and trigger a conversation about it
       const suggestions = flux.runtime.getProactiveMessages(50);
-      const suggestion = suggestions.find((s: { id: string }) => s.id === suggestionId);
+      const suggestion = suggestions.find(
+        (s: { id: string }) => s.id === suggestionId,
+      );
 
       if (!suggestion) {
         sendJson(res, 404, { error: "suggestion not found" });
@@ -539,7 +714,10 @@ const server = createServer(async (req, res) => {
 
       // Track dismissal for learning (Tier 3)
       if (json.action === "dismiss") {
-        flux.runtime.recordSuggestionDismissal(suggestionId, suggestion.content);
+        flux.runtime.recordSuggestionDismissal(
+          suggestionId,
+          suggestion.content,
+        );
       }
 
       sendJson(res, 200, { reply: response, suggestionId });
@@ -833,25 +1011,38 @@ const server = createServer(async (req, res) => {
         signal: AbortSignal.timeout(5000),
       });
       if (!resp.ok) {
-        sendJson(res, 200, { temp: null, condition: "Unable to fetch weather", city: String(city) });
+        sendJson(res, 200, {
+          temp: null,
+          condition: "Unable to fetch weather",
+          city: String(city),
+        });
         return;
       }
-      const data = await resp.json() as any;
+      const data = (await resp.json()) as any;
       const current = data?.current_condition?.[0];
       if (current) {
         const desc = (current.weatherDesc?.[0]?.value || "").toLowerCase();
         let conditionIcon = "☁️";
-        if (desc.includes("sunny") || desc.includes("clear")) conditionIcon = "☀️";
+        if (desc.includes("sunny") || desc.includes("clear"))
+          conditionIcon = "☀️";
         else if (desc.includes("partly")) conditionIcon = "⛅";
-        else if (desc.includes("cloud") || desc.includes("overcast")) conditionIcon = "☁️";
-        else if (desc.includes("rain") || desc.includes("drizzle")) conditionIcon = "🌧️";
-        else if (desc.includes("thunder") || desc.includes("storm")) conditionIcon = "⛈️";
+        else if (desc.includes("cloud") || desc.includes("overcast"))
+          conditionIcon = "☁️";
+        else if (desc.includes("rain") || desc.includes("drizzle"))
+          conditionIcon = "🌧️";
+        else if (desc.includes("thunder") || desc.includes("storm"))
+          conditionIcon = "⛈️";
         else if (desc.includes("snow")) conditionIcon = "❄️";
-        else if (desc.includes("fog") || desc.includes("mist")) conditionIcon = "🌫️";
+        else if (desc.includes("fog") || desc.includes("mist"))
+          conditionIcon = "🌫️";
         else if (desc.includes("wind")) conditionIcon = "💨";
 
         sendJson(res, 200, {
-          temp: current.temp_C ? `${current.temp_C}°C` : current.temp_F ? `${current.temp_F}°F` : null,
+          temp: current.temp_C
+            ? `${current.temp_C}°C`
+            : current.temp_F
+              ? `${current.temp_F}°F`
+              : null,
           feelsLike: current.FeelsLikeC ? `${current.FeelsLikeC}°C` : null,
           condition: current.weatherDesc?.[0]?.value || "Unknown",
           conditionIcon,
@@ -860,12 +1051,21 @@ const server = createServer(async (req, res) => {
           city: data?.nearest_area?.[0]?.areaName?.[0]?.value || String(city),
         });
       } else {
-        sendJson(res, 200, { temp: null, condition: "No data available", city: String(city) });
+        sendJson(res, 200, {
+          temp: null,
+          condition: "No data available",
+          city: String(city),
+        });
       }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
       console.error("[weather] fetch failed:", reason);
-      sendJson(res, 200, { temp: null, condition: "Weather service unavailable", city: "unknown", error: reason });
+      sendJson(res, 200, {
+        temp: null,
+        condition: "Weather service unavailable",
+        city: "unknown",
+        error: reason,
+      });
     }
     return;
   }
@@ -895,19 +1095,42 @@ const server = createServer(async (req, res) => {
     try {
       const body = await parseBody(req);
       const data = JSON.parse(body.toString()) as {
-        spec?: { name: string; description: string; role: string; domain: string; systemPrompt: string; capabilities: string[] };
+        spec?: {
+          name: string;
+          description: string;
+          role: string;
+          domain: string;
+          systemPrompt: string;
+          capabilities: string[];
+        };
         description?: string;
       };
-      let spec: { name: string; description: string; role: string; domain: string; systemPrompt: string; capabilities: string[] };
+      let spec: {
+        name: string;
+        description: string;
+        role: string;
+        domain: string;
+        systemPrompt: string;
+        capabilities: string[];
+      };
       if (data.spec) {
         spec = data.spec;
       } else if (data.description) {
-        spec = await flux.runtime.generateAgentSpec(data.description) as { name: string; description: string; role: string; domain: string; systemPrompt: string; capabilities: string[] };
+        spec = (await flux.runtime.generateAgentSpec(data.description)) as {
+          name: string;
+          description: string;
+          role: string;
+          domain: string;
+          systemPrompt: string;
+          capabilities: string[];
+        };
       } else {
         sendJson(res, 400, { error: "Provide 'spec' or 'description'" });
         return;
       }
-      const agent = await flux.runtime.createAgent(spec as Parameters<typeof flux.runtime.createAgent>[0]);
+      const agent = await flux.runtime.createAgent(
+        spec as Parameters<typeof flux.runtime.createAgent>[0],
+      );
       sendJson(res, 201, {
         id: agent.id,
         name: agent.name,
@@ -919,7 +1142,9 @@ const server = createServer(async (req, res) => {
         createdAt: agent.createdAt,
       });
     } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
     return;
   }
@@ -930,7 +1155,10 @@ const server = createServer(async (req, res) => {
     try {
       const body = await parseBody(req);
       const updates = JSON.parse(body.toString()) as Record<string, unknown>;
-      const result = flux.runtime.updateAgent(agentId, updates as Parameters<typeof flux.runtime.updateAgent>[1]);
+      const result = flux.runtime.updateAgent(
+        agentId,
+        updates as Parameters<typeof flux.runtime.updateAgent>[1],
+      );
       if (!result) {
         sendJson(res, 404, { error: "Agent not found" });
         return;
@@ -945,7 +1173,9 @@ const server = createServer(async (req, res) => {
         capabilities: result.capabilities,
       });
     } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
     return;
   }
@@ -963,7 +1193,11 @@ const server = createServer(async (req, res) => {
   }
 
   // POST /agents/:id/toggle — enable/disable agent
-  if (req.method === "POST" && req.url?.endsWith("/toggle") && req.url?.startsWith("/agents/")) {
+  if (
+    req.method === "POST" &&
+    req.url?.endsWith("/toggle") &&
+    req.url?.startsWith("/agents/")
+  ) {
     const agentId = req.url.slice("/agents/".length, -"/toggle".length);
     const result = flux.runtime.toggleAgent(agentId);
     if (!result) {
@@ -982,7 +1216,9 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/agents/generate") {
     try {
       const body = await parseBody(req);
-      const { description } = JSON.parse(body.toString()) as { description: string };
+      const { description } = JSON.parse(body.toString()) as {
+        description: string;
+      };
       if (!description) {
         sendJson(res, 400, { error: "Provide 'description'" });
         return;
@@ -990,7 +1226,9 @@ const server = createServer(async (req, res) => {
       const spec = await flux.runtime.generateAgentSpec(description);
       sendJson(res, 200, { spec });
     } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
     return;
   }
@@ -1007,7 +1245,9 @@ const server = createServer(async (req, res) => {
       const result = await flux.runtime.orchestrate(goal);
       sendJson(res, 200, { result });
     } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
     return;
   }
@@ -1048,7 +1288,9 @@ const server = createServer(async (req, res) => {
       const briefing = await flux.runtime.generateBootBriefing();
       sendJson(res, 200, briefing);
     } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(res, 500, {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
     return;
   }
@@ -1238,7 +1480,11 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && req.url?.startsWith("/automation/suggestions/") && req.url?.endsWith("/accept")) {
+  if (
+    req.method === "POST" &&
+    req.url?.startsWith("/automation/suggestions/") &&
+    req.url?.endsWith("/accept")
+  ) {
     const id = req.url.split("/suggestions/")[1]?.split("/")[0];
     if (id && automation.acceptSuggestion(id)) {
       sendJson(res, 200, { accepted: true });
@@ -1248,7 +1494,11 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && req.url?.startsWith("/automation/suggestions/") && req.url?.endsWith("/reject")) {
+  if (
+    req.method === "POST" &&
+    req.url?.startsWith("/automation/suggestions/") &&
+    req.url?.endsWith("/reject")
+  ) {
     const id = req.url.split("/suggestions/")[1]?.split("/")[0];
     if (id && automation.rejectSuggestion(id)) {
       sendJson(res, 200, { rejected: true });
@@ -1284,7 +1534,10 @@ const server = createServer(async (req, res) => {
   if (req.method === "POST" && req.url === "/screen/context") {
     try {
       const body = await parseBody(req);
-      const data = JSON.parse(body.toString()) as { app?: string; title?: string };
+      const data = JSON.parse(body.toString()) as {
+        app?: string;
+        title?: string;
+      };
       if (!data.app || !data.title) {
         sendJson(res, 400, { error: "app and title are required" });
         return;
@@ -1312,8 +1565,13 @@ const server = createServer(async (req, res) => {
 
       // Try to get window info from the runtime's internal state
       try {
-        const state = await flux.runtime.getStreamingSnapshot() as Record<string, unknown>;
-        const windowInfo = state.windowTracker as { app?: string; title?: string } | undefined;
+        const state = (await flux.runtime.getStreamingSnapshot()) as Record<
+          string,
+          unknown
+        >;
+        const windowInfo = state.windowTracker as
+          | { app?: string; title?: string }
+          | undefined;
         if (windowInfo?.app) {
           app = windowInfo.app;
           title = windowInfo.title ?? "";

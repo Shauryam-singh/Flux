@@ -176,7 +176,15 @@ User says "Set up a Node.js project":
     if (history.length > 0) {
       const recentHistory = history.slice(-10);
       const historyText = recentHistory
-        .map((msg) => `${msg.role}: ${msg.content}`)
+        .map((msg) => {
+          // Trim oversized turns so a long session can't push one request
+          // past a provider's per-minute token limit.
+          const content =
+            msg.content.length > 600
+              ? `${msg.content.slice(0, 600)}…`
+              : msg.content;
+          return `${msg.role}: ${content}`;
+        })
         .join("\n");
       contextParts.push(`Previous conversation:\n${historyText}`);
     }

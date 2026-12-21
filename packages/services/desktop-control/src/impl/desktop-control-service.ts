@@ -54,8 +54,12 @@
  */
 
 import { execSync, spawn } from "node:child_process";
+import type {
+  Service,
+  ServiceContext,
+  ServiceResponse,
+} from "@ai-agent/services-core";
 import { getPicturesDir, getVideosDir } from "@ai-agent/shared";
-import type { Service, ServiceContext, ServiceResponse } from "@ai-agent/services-core";
 
 // ─── Platform detection & execution ─────────────────────────────
 
@@ -74,7 +78,11 @@ function getWM(): WM {
 
 function run(cmd: string, timeoutMs = 10000): string {
   try {
-    return execSync(cmd, { timeout: timeoutMs, stdio: "pipe", encoding: "utf-8" }).trim();
+    return execSync(cmd, {
+      timeout: timeoutMs,
+      stdio: "pipe",
+      encoding: "utf-8",
+    }).trim();
   } catch {
     return "";
   }
@@ -82,11 +90,14 @@ function run(cmd: string, timeoutMs = 10000): string {
 
 function runPs(script: string): string {
   try {
-    return execSync(`powershell -NoProfile -Command "${script.replace(/"/g, '\\"')}"`, {
-      timeout: 15000,
-      stdio: "pipe",
-      encoding: "utf-8",
-    }).trim();
+    return execSync(
+      `powershell -NoProfile -Command "${script.replace(/"/g, '\\"')}"`,
+      {
+        timeout: 15000,
+        stdio: "pipe",
+        encoding: "utf-8",
+      },
+    ).trim();
   } catch {
     return "";
   }
@@ -126,8 +137,63 @@ interface HyprWorkspace {
   hasfullscreen: boolean;
 }
 
+// Hyprland 0.57 (Lua config) parses `hyprctl dispatch <args>` as a Lua
+// expression: classic args like `focuswindow address:0x1` fail with a Lua
+// syntax error. Translate the classic dispatchers we use into their
+// hl.dsp.* forms (verified against this build's `hl.dsp` table).
 function hyprDispatch(cmd: string): string {
-  return run(`hyprctl dispatch ${cmd}`);
+  const sp = cmd.indexOf(" ");
+  const name = sp === -1 ? cmd : cmd.slice(0, sp);
+  const arg = sp === -1 ? "" : cmd.slice(sp + 1).trim();
+  let expr: string;
+  switch (name) {
+    case "exec":
+      expr = `hl.dsp.exec_cmd(${JSON.stringify(arg)})`;
+      break;
+    case "focuswindow":
+      expr = `hl.dsp.focus({window=${JSON.stringify(arg)}})`;
+      break;
+    case "closewindow":
+    case "killactive":
+      expr = "hl.dsp.window.close()";
+      break;
+    case "minimize":
+    case "togglespecialworkspace":
+      expr = `hl.dsp.workspace.toggle_special(${JSON.stringify(arg || "minimize")})`;
+      break;
+    case "togglefloating":
+      expr = 'hl.dsp.window.float({action="toggle"})';
+      break;
+    case "fullscreen":
+      expr = 'hl.dsp.window.fullscreen({action="toggle"})';
+      break;
+    case "pin":
+      expr = "hl.dsp.window.pin()";
+      break;
+    case "movewindow":
+      expr = `hl.dsp.window.move({direction=${JSON.stringify(arg)}})`;
+      break;
+    case "resizeactive": {
+      const [x = "0", y = "0"] = arg.split(/\s+/);
+      expr = `hl.dsp.window.resize({x=${Number(x) || 0}, y=${Number(y) || 0}})`;
+      break;
+    }
+    case "movetoworkspace":
+      expr = `hl.dsp.window.move({workspace=${Number(arg) || 1}})`;
+      break;
+    case "workspace":
+      if (arg === "-1") expr = 'hl.dsp.focus({workspace = "r-1"})';
+      else if (arg === "+1") expr = 'hl.dsp.focus({workspace = "r+1"})';
+      else expr = `hl.dsp.focus({workspace=${Number(arg) || 1}})`;
+      break;
+    case "deleteworkspace":
+      return ""; // no equivalent dispatcher in this build
+    default:
+      // Unknown/plugin dispatcher (e.g. overview:toggle) — this build only
+      // exposes hl.dsp.*; fail quietly instead of a Lua syntax error.
+      return "";
+  }
+  return run(`hyprctl dispatch '${expr}'`);
 }
 
 function hyprGetJson<T>(cmd: string): T[] {
@@ -176,18 +242,23 @@ function winFocusWindow(processName: string): string {
       "Focused: $($p.ProcessName)"
     } else { "Process not found: ${processName}" }
   `);
-  return result || runPs(`
+  return (
+    result ||
+    runPs(`
     Add-Type @"
     using System; using System.Runtime.InteropServices;
     public class Win32 { [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd); }
 "@
     $p = Get-Process -Name "${processName}" -ErrorAction SilentlyContinue | Where-Object {$_.MainWindowHandle -ne 0} | Select-Object -First 1
     if ($p) { [Win32]::SetForegroundWindow($p.MainWindowHandle); "Focused" } else { "Not found" }
-  `);
+  `)
+  );
 }
 
 function winCloseWindow(processName: string): string {
-  runPs(`Get-Process -Name "${processName}" -ErrorAction SilentlyContinue | Stop-Process -Force`);
+  runPs(
+    `Get-Process -Name "${processName}" -ErrorAction SilentlyContinue | Stop-Process -Force`,
+  );
   return `Killed ${processName}`;
 }
 
@@ -226,19 +297,25 @@ function winSnapWindow(direction: "left" | "right" | "top" | "bottom"): string {
     top: "Win+Up",
     bottom: "Win+Down",
   };
-  runPs(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("${cmds[direction]}")`);
+  runPs(
+    `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("${cmds[direction]}")`,
+  );
   return `Snapped ${direction}`;
 }
 
 function winShowDesktop(): string {
-  runPs(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("^{ESC}")`);
+  runPs(
+    `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("^{ESC}")`,
+  );
   return "Show desktop";
 }
 
 function winSwitchDesktop(direction: "left" | "right"): string {
   // Windows 11 virtual desktops via Win+Ctrl+Left/Right
   const key = direction === "left" ? "^({LEFT})" : "^({RIGHT})";
-  runPs(`Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("${key}")`);
+  runPs(
+    `Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait("${key}")`,
+  );
   return `Switched desktop ${direction}`;
 }
 
@@ -295,7 +372,10 @@ function takeScreenshot(area?: "selection" | "window"): Promise<string> {
   if (area === "selection") {
     return new Promise((resolve) => {
       // grim + slurp for region selection
-      const proc = execSync(`grim -g "$(slurp)" ${path}`, { timeout: 15000, stdio: "pipe" });
+      const proc = execSync(`grim -g "$(slurp)" ${path}`, {
+        timeout: 15000,
+        stdio: "pipe",
+      });
       resolve(`Screenshot saved: ${path}`);
     });
   }
@@ -310,10 +390,13 @@ function startRecording(): string {
   if (recordingProcess) return "Already recording.";
   recordingPath = `${getVideosDir()}/recording_${Date.now()}.mp4`;
   try {
-    execSync(`ffmpeg -f x11grab -framerate 30 -i :0 -c:v libx264 -preset ultrafast "${recordingPath}" &`, {
-      timeout: 5000,
-      stdio: "pipe",
-    });
+    execSync(
+      `ffmpeg -f x11grab -framerate 30 -i :0 -c:v libx264 -preset ultrafast "${recordingPath}" &`,
+      {
+        timeout: 5000,
+        stdio: "pipe",
+      },
+    );
     return `Recording started: ${recordingPath}`;
   } catch {
     return "Screen recording requires ffmpeg with x11grab support.";
@@ -334,7 +417,7 @@ function stopRecording(): string {
 function lockScreen(): string {
   const wm = getWM();
   if (wm === "hyprland") {
-    run("hyprctl dispatch exit");
+    run("hyprctl dispatch 'hl.dsp.exit()'");
     return "Locking screen...";
   }
   run("loginctl lock-session");
@@ -343,7 +426,11 @@ function lockScreen(): string {
 
 function appLauncher(): string {
   try {
-    spawn("rofi", ["-show", "drun"], { detached: true, stdio: "ignore", env: process.env }).unref();
+    spawn("rofi", ["-show", "drun"], {
+      detached: true,
+      stdio: "ignore",
+      env: process.env,
+    }).unref();
   } catch {
     // rofi not available
   }
@@ -375,81 +462,246 @@ function parseDesktopIntent(input: string): DesktopIntent | null {
 
   // ─── WINDOW ──
   if (/\b(list|show)\s+(windows?|open apps?)\b/.test(lower)) {
-    return { category: "window", action: "list", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "list",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(focus|activate|switch to|bring)\s+(.+)/.test(lower)) {
     const m = lower.match(/\b(?:focus|activate|switch to|bring)\s+(.+)/);
-    return { category: "window", action: "focus", target: m?.[1]?.trim() ?? "", direction: "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "focus",
+      target: m?.[1]?.trim() ?? "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(close|kill)\s+(window|this|focused)\b/.test(lower)) {
-    return { category: "window", action: "close", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "close",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(minimize|hide)\s+(window|this|focused)\b/.test(lower)) {
-    return { category: "window", action: "minimize", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "minimize",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(maximize|restore)\s+(window|this|focused)\b/.test(lower)) {
-    return { category: "window", action: "maximize", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "maximize",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(fullscreen|full\s*screen)\b/.test(lower)) {
-    return { category: "window", action: "fullscreen", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "fullscreen",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(float|floating)\s+(window|this|toggle)\b/.test(lower)) {
-    return { category: "window", action: "float", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "float",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(pin|pinned)\s+(window|this)\b/.test(lower)) {
-    return { category: "window", action: "pin", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "pin",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
-  if (/\b(tile|snap|move)\s+(window\s+)?(left|right|up|down|top|bottom)\b/.test(lower)) {
-    const m = lower.match(/\b(?:tile|snap|move)\s+(?:window\s+)?(left|right|up|down|top|bottom)\b/);
-    return { category: "window", action: "tile", target: "", direction: m?.[1] ?? "", value: 0, extra: "" };
+  if (
+    /\b(tile|snap|move)\s+(window\s+)?(left|right|up|down|top|bottom)\b/.test(
+      lower,
+    )
+  ) {
+    const m = lower.match(
+      /\b(?:tile|snap|move)\s+(?:window\s+)?(left|right|up|down|top|bottom)\b/,
+    );
+    return {
+      category: "window",
+      action: "tile",
+      target: "",
+      direction: m?.[1] ?? "",
+      value: 0,
+      extra: "",
+    };
   }
-  if (/\b(resize)\s+(window\s+)?(wider|narrower|taller|shorter|bigger|smaller)\b/.test(lower)) {
+  if (
+    /\b(resize)\s+(window\s+)?(wider|narrower|taller|shorter|bigger|smaller)\b/.test(
+      lower,
+    )
+  ) {
     const dir = lower.match(/(wider|narrower|taller|shorter|bigger|smaller)/);
-    return { category: "window", action: "resize", target: "", direction: dir?.[1] ?? "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "resize",
+      target: "",
+      direction: dir?.[1] ?? "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(move)\s+(window\s+)?(left|right|up|down)\b/.test(lower)) {
     const m = lower.match(/\bmove\b.*\b(left|right|up|down)\b/);
-    return { category: "window", action: "move", target: "", direction: m?.[1] ?? "", value: 0, extra: "" };
+    return {
+      category: "window",
+      action: "move",
+      target: "",
+      direction: m?.[1] ?? "",
+      value: 0,
+      extra: "",
+    };
   }
 
   // ─── WORKSPACE ──
   if (/\b(list|show)\s+workspaces?\b/.test(lower)) {
-    return { category: "workspace", action: "list", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "workspace",
+      action: "list",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(switch|go)\s+(to\s+)?(workspace|desk)\s+(\w+)/.test(lower)) {
-    const m = lower.match(/\b(?:switch|go)\s+(?:to\s+)?(?:workspace|desk)\s+(\w+)/);
-    return { category: "workspace", action: "switch", target: m?.[1] ?? "", direction: "", value: 0, extra: "" };
+    const m = lower.match(
+      /\b(?:switch|go)\s+(?:to\s+)?(?:workspace|desk)\s+(\w+)/,
+    );
+    return {
+      category: "workspace",
+      action: "switch",
+      target: m?.[1] ?? "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(move)\s+(window\s+)?(to\s+)?(workspace|desk)\s+(\w+)/.test(lower)) {
     const m = lower.match(/\bmove\b.*(?:to\s+)?(?:workspace|desk)\s+(\w+)/);
-    return { category: "workspace", action: "move_window", target: m?.[1] ?? "", direction: "", value: 0, extra: "" };
+    return {
+      category: "workspace",
+      action: "move_window",
+      target: m?.[1] ?? "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(create|new)\s+(workspace|desk)\b/.test(lower)) {
-    return { category: "workspace", action: "create", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "workspace",
+      action: "create",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(delete|remove|close)\s+(workspace|desk)\s+(\w+)/.test(lower)) {
-    const m = lower.match(/\b(?:delete|remove|close)\s+(?:workspace|desk)\s+(\w+)/);
-    return { category: "workspace", action: "delete", target: m?.[1] ?? "", direction: "", value: 0, extra: "" };
+    const m = lower.match(
+      /\b(?:delete|remove|close)\s+(?:workspace|desk)\s+(\w+)/,
+    );
+    return {
+      category: "workspace",
+      action: "delete",
+      target: m?.[1] ?? "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(next|right)\s+(workspace|desk)\b/.test(lower)) {
-    return { category: "workspace", action: "next", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "workspace",
+      action: "next",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(prev|previous|left)\s+(workspace|desk)\b/.test(lower)) {
-    return { category: "workspace", action: "prev", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "workspace",
+      action: "prev",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
 
   // ─── APP ──
   if (/\b(open|launch|start|run)\s+(.+)/.test(lower)) {
     const m = lower.match(/\b(?:open|launch|start|run)\s+(.+)/);
-    return { category: "app", action: "launch", target: m?.[1]?.trim() ?? "", direction: "", value: 0, extra: "" };
+    return {
+      category: "app",
+      action: "launch",
+      target: m?.[1]?.trim() ?? "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
-  if (/\b(kill|close|terminate)\s+(app|application|process)\s+(.+)/.test(lower)) {
-    const m = lower.match(/\b(?:kill|close|terminate)\s+(?:app|application|process)\s+(.+)/);
-    return { category: "app", action: "kill", target: m?.[1]?.trim() ?? "", direction: "", value: 0, extra: "" };
+  if (
+    /\b(kill|close|terminate)\s+(app|application|process)\s+(.+)/.test(lower)
+  ) {
+    const m = lower.match(
+      /\b(?:kill|close|terminate)\s+(?:app|application|process)\s+(.+)/,
+    );
+    return {
+      category: "app",
+      action: "kill",
+      target: m?.[1]?.trim() ?? "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(switch to|focus)\s+(app|application)\s+(.+)/.test(lower)) {
     const m = lower.match(/\b(?:switch to|focus)\s+(?:app|application)\s+(.+)/);
-    return { category: "app", action: "switch", target: m?.[1]?.trim() ?? "", direction: "", value: 0, extra: "" };
+    return {
+      category: "app",
+      action: "switch",
+      target: m?.[1]?.trim() ?? "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
 
   // ─── SYSTEM ──
@@ -457,69 +709,193 @@ function parseDesktopIntent(input: string): DesktopIntent | null {
     const m = lower.match(/\bvolume\s+(up|down|\d+)/);
     const v = m?.[1] ?? "";
     const val = v === "up" ? 5 : v === "down" ? -5 : Number.parseInt(v, 10);
-    return { category: "system", action: v === "up" || v === "down" ? "volume_adjust" : "volume_set", target: "", direction: "", value: val, extra: "" };
+    return {
+      category: "system",
+      action: v === "up" || v === "down" ? "volume_adjust" : "volume_set",
+      target: "",
+      direction: "",
+      value: val,
+      extra: "",
+    };
   }
   if (/\bset\s+volume\s+(\d+)/.test(lower)) {
     const m = lower.match(/\bset\s+volume\s+(\d+)/);
-    return { category: "system", action: "volume_set", target: "", direction: "", value: Number.parseInt(m?.[1] ?? "50", 10), extra: "" };
+    return {
+      category: "system",
+      action: "volume_set",
+      target: "",
+      direction: "",
+      value: Number.parseInt(m?.[1] ?? "50", 10),
+      extra: "",
+    };
   }
   if (/\b(mute|unmute|toggle\s+mute)\b/.test(lower)) {
-    return { category: "system", action: "mute", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "system",
+      action: "mute",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\bbrightness\s+(up|down|\d+)/.test(lower)) {
     const m = lower.match(/\bbrightness\s+(up|down|\d+)/);
     const v = m?.[1] ?? "";
     const val = v === "up" ? 10 : v === "down" ? -10 : Number.parseInt(v, 10);
-    return { category: "system", action: v === "up" || v === "down" ? "brightness_adjust" : "brightness_set", target: "", direction: "", value: val, extra: "" };
+    return {
+      category: "system",
+      action:
+        v === "up" || v === "down" ? "brightness_adjust" : "brightness_set",
+      target: "",
+      direction: "",
+      value: val,
+      extra: "",
+    };
   }
   if (/\bset\s+brightness\s+(\d+)/.test(lower)) {
     const m = lower.match(/\bset\s+brightness\s+(\d+)/);
-    return { category: "system", action: "brightness_set", target: "", direction: "", value: Number.parseInt(m?.[1] ?? "50", 10), extra: "" };
+    return {
+      category: "system",
+      action: "brightness_set",
+      target: "",
+      direction: "",
+      value: Number.parseInt(m?.[1] ?? "50", 10),
+      extra: "",
+    };
   }
-  if (/\b(screenshot|screen\s*shot|capture)\s*(selection|area|region|window)?\b/.test(lower)) {
-    const area = lower.includes("select") || lower.includes("area") || lower.includes("region")
-      ? "selection"
-      : lower.includes("window")
-        ? "window"
-        : "full";
-    return { category: "system", action: "screenshot", target: area, direction: "", value: 0, extra: "" };
+  if (
+    /\b(screenshot|screen\s*shot|capture)\s*(selection|area|region|window)?\b/.test(
+      lower,
+    )
+  ) {
+    const area =
+      lower.includes("select") ||
+      lower.includes("area") ||
+      lower.includes("region")
+        ? "selection"
+        : lower.includes("window")
+          ? "window"
+          : "full";
+    return {
+      category: "system",
+      action: "screenshot",
+      target: area,
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(record\s+screen|start\s+recording|screen\s+record)\b/.test(lower)) {
-    return { category: "system", action: "record_start", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "system",
+      action: "record_start",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(stop\s+recording|recording\s+stop)\b/.test(lower)) {
-    return { category: "system", action: "record_stop", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "system",
+      action: "record_stop",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\bdo\s+not\s+disturb|dnd|quiet\s+mode\b/.test(lower)) {
     const on = /\b(on|enable|start)\b/.test(lower);
     const off = /\b(off|disable|stop)\b/.test(lower);
-    return { category: "system", action: "dnd", target: on ? "on" : off ? "off" : "toggle", direction: "", value: 0, extra: "" };
+    return {
+      category: "system",
+      action: "dnd",
+      target: on ? "on" : off ? "off" : "toggle",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
 
   // ─── CLIPBOARD ──
   if (/\b(copy|clipboard)\s+(.+)/.test(lower)) {
     const m = lower.match(/\b(?:copy|clipboard)\s+(.+)/);
-    return { category: "clipboard", action: "copy", target: "", direction: "", value: 0, extra: m?.[1]?.trim() ?? "" };
+    return {
+      category: "clipboard",
+      action: "copy",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: m?.[1]?.trim() ?? "",
+    };
   }
-  if (/\b(paste|clipboard\s+contents?|what('s| is) in clipboard)\b/.test(lower)) {
-    return { category: "clipboard", action: "paste", target: "", direction: "", value: 0, extra: "" };
+  if (
+    /\b(paste|clipboard\s+contents?|what('s| is) in clipboard)\b/.test(lower)
+  ) {
+    return {
+      category: "clipboard",
+      action: "paste",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(clear|empty)\s+clipboard\b/.test(lower)) {
-    return { category: "clipboard", action: "clear", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "clipboard",
+      action: "clear",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
 
   // ─── DESKTOP ──
   if (/\b(show\s+desktop|minimize\s+all|hide\s+all)\b/.test(lower)) {
-    return { category: "desktop", action: "show_desktop", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "desktop",
+      action: "show_desktop",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(lock\s+screen|lock\s+the\s+screen)\b/.test(lower)) {
-    return { category: "desktop", action: "lock", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "desktop",
+      action: "lock",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
   if (/\b(app\s+launcher|launcher|start\s+menu|all\s+apps)\b/.test(lower)) {
-    return { category: "desktop", action: "launcher", target: "", direction: "", value: 0, extra: "" };
+    return {
+      category: "desktop",
+      action: "launcher",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
-  if (/\b(window\s+overview|overview|all\s+windows|task\s*view)\b/.test(lower)) {
-    return { category: "desktop", action: "overview", target: "", direction: "", value: 0, extra: "" };
+  if (
+    /\b(window\s+overview|overview|all\s+windows|task\s*view)\b/.test(lower)
+  ) {
+    return {
+      category: "desktop",
+      action: "overview",
+      target: "",
+      direction: "",
+      value: 0,
+      extra: "",
+    };
   }
 
   return null;
@@ -527,7 +903,8 @@ function parseDesktopIntent(input: string): DesktopIntent | null {
 
 // ─── Service ────────────────────────────────────────────────────
 
-const MATCH = /\b(window|windows|workspace|workspaces|desk|desktop|focus|minimize|maximize|fullscreen|float|pin|tile|snap|resize|volume|brightness|screenshot|screen\s*shot|record|recording|mute|clipboard|copy|paste|launch|open|kill|close|lock|launcher|overview|show\s+desktop|dnd|do\s+not\s+disturb|switch)\b/i;
+const MATCH =
+  /\b(window|windows|workspace|workspaces|desk|desktop|focus|minimize|maximize|fullscreen|float|pin|tile|snap|resize|volume|brightness|screenshot|screen\s*shot|record|recording|mute|clipboard|copy|paste|launch|open|kill|close|lock|launcher|overview|show\s+desktop|dnd|do\s+not\s+disturb|switch)\b/i;
 
 export function createDesktopControlService(): Service {
   return {
@@ -539,7 +916,10 @@ export function createDesktopControlService(): Service {
       return MATCH.test(input);
     },
 
-    async execute(input: string, ctx: ServiceContext): Promise<ServiceResponse> {
+    async execute(
+      input: string,
+      ctx: ServiceContext,
+    ): Promise<ServiceResponse> {
       const intent = parseDesktopIntent(input);
       if (!intent) {
         return { text: getHelp() };
@@ -553,21 +933,27 @@ export function createDesktopControlService(): Service {
         if (intent.category === "window") {
           if (wm === "hyprland") return handleHyprWindow(intent);
           if (platform === "win32") return handleWinWindow(intent);
-          return { text: "Window management requires Hyprland (Linux) or Windows 11." };
+          return {
+            text: "Window management requires Hyprland (Linux) or Windows 11.",
+          };
         }
 
         // ─── WORKSPACE ──
         if (intent.category === "workspace") {
           if (wm === "hyprland") return handleHyprWorkspace(intent);
           if (platform === "win32") return handleWinDesktop(intent);
-          return { text: "Workspace management requires Hyprland (Linux) or Windows 11." };
+          return {
+            text: "Workspace management requires Hyprland (Linux) or Windows 11.",
+          };
         }
 
         // ─── APP ──
         if (intent.category === "app") {
           if (wm === "hyprland") return handleHyprApp(intent);
           if (platform === "win32") return handleWinApp(intent);
-          return { text: "App control requires Hyprland (Linux) or Windows 11." };
+          return {
+            text: "App control requires Hyprland (Linux) or Windows 11.",
+          };
         }
 
         // ─── SYSTEM ──
@@ -584,12 +970,16 @@ export function createDesktopControlService(): Service {
         if (intent.category === "desktop") {
           if (wm === "hyprland") return handleHyprDesktop(intent);
           if (platform === "win32") return handleWinDesktop(intent);
-          return { text: "Desktop operations require Hyprland (Linux) or Windows 11." };
+          return {
+            text: "Desktop operations require Hyprland (Linux) or Windows 11.",
+          };
         }
 
         return { text: getHelp() };
       } catch (e) {
-        return { text: `Desktop error: ${e instanceof Error ? e.message : String(e)}` };
+        return {
+          text: `Desktop error: ${e instanceof Error ? e.message : String(e)}`,
+        };
       }
     },
   };
@@ -649,14 +1039,21 @@ function handleHyprWindow(intent: DesktopIntent): ServiceResponse {
       return { text: "Window pin toggled." };
     }
     case "tile": {
-      const dir = intent.direction === "top" ? "up" : intent.direction === "bottom" ? "down" : intent.direction;
+      const dir =
+        intent.direction === "top"
+          ? "up"
+          : intent.direction === "bottom"
+            ? "down"
+            : intent.direction;
       hyprDispatch(`movewindow ${dir}`);
       return { text: `Window moved ${dir}.` };
     }
     case "resize": {
       const dir = intent.direction;
-      if (dir === "wider" || dir === "bigger") hyprDispatch("resizeactive 100 0");
-      else if (dir === "narrower" || dir === "smaller") hyprDispatch("resizeactive -100 0");
+      if (dir === "wider" || dir === "bigger")
+        hyprDispatch("resizeactive 100 0");
+      else if (dir === "narrower" || dir === "smaller")
+        hyprDispatch("resizeactive -100 0");
       else if (dir === "taller") hyprDispatch("resizeactive 0 100");
       else if (dir === "shorter") hyprDispatch("resizeactive 0 -100");
       return { text: `Window resized ${dir}.` };
@@ -731,25 +1128,25 @@ function handleHyprApp(intent: DesktopIntent): ServiceResponse {
       const appMap: Record<string, string> = {
         "vs code": "code",
         "visual studio code": "code",
-        "chrome": "google-chrome-stable",
-        "firefox": "firefox",
-        "terminal": "kitty",
-        "kitty": "kitty",
-        "alacritty": "alacritty",
+        chrome: "google-chrome-stable",
+        firefox: "firefox",
+        terminal: "kitty",
+        kitty: "kitty",
+        alacritty: "alacritty",
         "file manager": "dolphin",
-        "nautilus": "nautilus",
-        "thunar": "thunar",
-        "discord": "discord",
-        "slack": "slack",
-        "spotify": "spotify",
-        "obsidian": "obsidian",
-        "notion": "notion-app",
-        "browser": "brave-browser",
-        "brave": "brave-browser",
-        "vim": "kitty vim",
-        "nvim": "kitty nvim",
-        "htop": "kitty htop",
-        "btop": "kitty btop",
+        nautilus: "nautilus",
+        thunar: "thunar",
+        discord: "discord",
+        slack: "slack",
+        spotify: "spotify",
+        obsidian: "obsidian",
+        notion: "notion-app",
+        browser: "brave-browser",
+        brave: "brave-browser",
+        vim: "kitty vim",
+        nvim: "kitty nvim",
+        htop: "kitty htop",
+        btop: "kitty btop",
       };
       const binary = appMap[app] ?? app;
       run(`${binary} &`);
@@ -764,9 +1161,12 @@ function handleHyprApp(intent: DesktopIntent): ServiceResponse {
       const windows = hyprAllWindows();
       const target = intent.target.toLowerCase();
       const match = windows.find(
-        (w) => w.class.toLowerCase().includes(target) || w.title.toLowerCase().includes(target),
+        (w) =>
+          w.class.toLowerCase().includes(target) ||
+          w.title.toLowerCase().includes(target),
       );
-      if (!match) return { text: `No running app matching "${intent.target}".` };
+      if (!match)
+        return { text: `No running app matching "${intent.target}".` };
       hyprDispatch(`focuswindow address:${match.address}`);
       return { text: `Switched to: ${match.class}` };
     }
@@ -782,7 +1182,9 @@ function handleHyprDesktop(intent: DesktopIntent): ServiceResponse {
       // Minimize all windows on current workspace
       const windows = hyprAllWindows();
       const currentWs = hyprActiveWindow()?.workspace.id;
-      const onCurrent = windows.filter((w) => w.workspace.id === currentWs && !w.floating);
+      const onCurrent = windows.filter(
+        (w) => w.workspace.id === currentWs && !w.floating,
+      );
       for (const w of onCurrent) {
         hyprDispatch(`togglespecialworkspace minimize`);
       }
@@ -794,7 +1196,11 @@ function handleHyprDesktop(intent: DesktopIntent): ServiceResponse {
     }
     case "launcher": {
       try {
-        spawn("rofi", ["-show", "drun"], { detached: true, stdio: "ignore", env: process.env }).unref();
+        spawn("rofi", ["-show", "drun"], {
+          detached: true,
+          stdio: "ignore",
+          env: process.env,
+        }).unref();
       } catch {
         // rofi not available
       }
@@ -836,7 +1242,11 @@ function handleWinWindow(intent: DesktopIntent): ServiceResponse {
       return { text: winMaximizeWindow(intent.target ?? "") };
     }
     case "tile": {
-      return { text: winSnapWindow(intent.direction as "left" | "right" | "top" | "bottom") };
+      return {
+        text: winSnapWindow(
+          intent.direction as "left" | "right" | "top" | "bottom",
+        ),
+      };
     }
   }
   return { text: "Unknown window action on Windows." };
@@ -870,7 +1280,9 @@ function handleWinDesktop(intent: DesktopIntent): ServiceResponse {
     case "list": {
       const windows = winListWindows();
       if (windows.length === 0) return { text: "No windows open." };
-      const lines = windows.map((w, i) => `${i + 1}. ${w.process} — ${w.title.slice(0, 60)}`);
+      const lines = windows.map(
+        (w, i) => `${i + 1}. ${w.process} — ${w.title.slice(0, 60)}`,
+      );
       return { text: `Windows (${windows.length}):\n${lines.join("\n")}` };
     }
     case "launcher": {
@@ -949,12 +1361,18 @@ function handleClipboard(intent: DesktopIntent): ServiceResponse {
     case "copy": {
       const text = intent.extra ?? "";
       const escaped = text.replace(/"/g, '\\"').replace(/\$/g, "\\$");
-      run(`printf '%s' "${escaped}" | timeout 3 wl-copy --no-newline 2>/dev/null || true`);
+      run(
+        `printf '%s' "${escaped}" | timeout 3 wl-copy --no-newline 2>/dev/null || true`,
+      );
       return { text: `Copied to clipboard: "${text.slice(0, 100)}"` };
     }
     case "paste": {
       const content = run("timeout 3 wl-paste 2>/dev/null || true");
-      return { text: content ? `Clipboard: ${content.slice(0, 2000)}` : "Clipboard is empty." };
+      return {
+        text: content
+          ? `Clipboard: ${content.slice(0, 2000)}`
+          : "Clipboard is empty.",
+      };
     }
     case "clear": {
       run("timeout 3 wl-copy -c 2>/dev/null || true");

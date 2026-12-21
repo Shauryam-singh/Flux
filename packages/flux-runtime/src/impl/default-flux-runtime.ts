@@ -7,6 +7,7 @@ import {
 } from "@ai-agent/cognitive";
 import { DefaultMemoryManager } from "@ai-agent/cognitive-memory";
 import { DefaultConfidenceCalibration } from "@ai-agent/confidence-calibration";
+import { DefaultCrossDeviceSync } from "@ai-agent/cross-device";
 import {
   DefaultDecisionEngine,
   DefaultInterruptController,
@@ -14,8 +15,14 @@ import {
 import { DefaultExperienceDatabase } from "@ai-agent/experience-db";
 import { DefaultGoalManager } from "@ai-agent/goals";
 import { DefaultHabitDiscovery } from "@ai-agent/habit-discovery";
+import { DefaultKnowledgeBase } from "@ai-agent/knowledge-base";
 import { DefaultKnowledgeConsolidation } from "@ai-agent/knowledge-consolidation";
 import { DefaultMetaCognitionEngine } from "@ai-agent/meta-cognition";
+import {
+  AgentFactory,
+  DefaultMultiAgentCoordinator,
+} from "@ai-agent/multi-agent";
+import { DefaultPluginLoader, type FluxPlugin } from "@ai-agent/plugins";
 import {
   DefaultProviderFactory,
   ModelRouter,
@@ -29,7 +36,9 @@ import {
 import {
   AudioSensor,
   BatterySensor,
+  BrowserContextSensor,
   ClipboardSensor,
+  CodingSessionTracker,
   DefaultSensorManager,
   DockerSensor,
   FileSystemSensor,
@@ -41,57 +50,53 @@ import {
   SSHSensor,
   SystemHealthSensor,
   WindowTracker,
-  BrowserContextSensor,
-  CodingSessionTracker,
 } from "@ai-agent/sensors";
+import { createAccessibilityVoiceService } from "@ai-agent/services-accessibility-voice";
 import { createAutomationService } from "@ai-agent/services-automations";
+import { createBrowserControlService } from "@ai-agent/services-browser-control";
+import { createCalendarService } from "@ai-agent/services-calendar";
 import { createChatService } from "@ai-agent/services-chat";
+import { createClipboardIntelligenceService } from "@ai-agent/services-clipboard-intelligence";
 import { createCodingService } from "@ai-agent/services-coding";
+import { createCommandChainService } from "@ai-agent/services-command-chain";
 import { createContextService } from "@ai-agent/services-context";
+import { createContextSuggestionsService } from "@ai-agent/services-context-suggestions";
 import {
   DefaultServiceRegistry,
   type LlmProvider,
-  type SystemContext,
   Orchestrator,
+  type SystemContext,
 } from "@ai-agent/services-core";
+import { createDesktopControlService } from "@ai-agent/services-desktop-control";
+import { createEmailService } from "@ai-agent/services-email";
+import { createEntertainmentService } from "@ai-agent/services-entertainment";
+import { createFileCreatorService } from "@ai-agent/services-file-creator";
+import { createFileIntelligenceService } from "@ai-agent/services-file-intelligence";
+import { createFileProcessorService } from "@ai-agent/services-file-processor";
 import { createFilesService } from "@ai-agent/services-files";
+import { createFinanceService } from "@ai-agent/services-finance";
+import { createGameUpdaterService } from "@ai-agent/services-game-updater";
 import { createMonitorService } from "@ai-agent/services-monitor";
+import { createNewsService } from "@ai-agent/services-news";
 import { createNotificationService } from "@ai-agent/services-notifications";
 import { createProactiveService } from "@ai-agent/services-proactive";
 import { createRemindersService } from "@ai-agent/services-reminders";
-import { createSearchService } from "@ai-agent/services-search";
-import { createSystemService } from "@ai-agent/services-system";
 import { createScheduledNotificationsService } from "@ai-agent/services-scheduled-notifications";
-import { createGameUpdaterService } from "@ai-agent/services-game-updater";
-import { createFileProcessorService } from "@ai-agent/services-file-processor";
-import { createBrowserControlService } from "@ai-agent/services-browser-control";
+import {
+  createScreenUnderstandingService,
+  getScreenContext,
+  observeScreen,
+} from "@ai-agent/services-screen-understanding";
+import { createSearchService } from "@ai-agent/services-search";
 import { createSendMessageService } from "@ai-agent/services-send-message";
-import { createDesktopControlService } from "@ai-agent/services-desktop-control";
-import { createCommandChainService } from "@ai-agent/services-command-chain";
-import { createScreenUnderstandingService, getScreenContext, observeScreen } from "@ai-agent/services-screen-understanding";
-import { createSpotifyService } from "@ai-agent/services-spotify";
-import { createVsCodeService } from "@ai-agent/services-vs-code";
-import { createTerminalService } from "@ai-agent/services-terminal";
 import { createSlackDiscordService } from "@ai-agent/services-slack-discord";
-import { createEmailService } from "@ai-agent/services-email";
-import { createCalendarService } from "@ai-agent/services-calendar";
-import { createFileIntelligenceService } from "@ai-agent/services-file-intelligence";
+import { createSpotifyService } from "@ai-agent/services-spotify";
+import { createSystemService } from "@ai-agent/services-system";
 import { createSystemFixService } from "@ai-agent/services-system-fix";
-import { createClipboardIntelligenceService } from "@ai-agent/services-clipboard-intelligence";
-import { createFileCreatorService } from "@ai-agent/services-file-creator";
-import { createWebAutomationChainsService } from "@ai-agent/services-web-automation-chains";
-import { createContextSuggestionsService } from "@ai-agent/services-context-suggestions";
-import { createAccessibilityVoiceService } from "@ai-agent/services-accessibility-voice";
+import { createTerminalService } from "@ai-agent/services-terminal";
+import { createVsCodeService } from "@ai-agent/services-vs-code";
 import { createWakeWordService } from "@ai-agent/services-wake-word";
-import { createFinanceService } from "@ai-agent/services-finance";
-import { createNewsService } from "@ai-agent/services-news";
-import { createEntertainmentService } from "@ai-agent/services-entertainment";
-import { DefaultPluginLoader, type FluxPlugin } from "@ai-agent/plugins";
-import { DefaultKnowledgeBase } from "@ai-agent/knowledge-base";
-import { DefaultMultiAgentCoordinator, AgentFactory } from "@ai-agent/multi-agent";
-import { BootBriefingGenerator, type BootBriefing } from "./boot-briefing.js";
-import { SessionSummaryStore, type SessionSummary } from "./session-summary-store.js";
-import { DefaultCrossDeviceSync } from "@ai-agent/cross-device";
+import { createWebAutomationChainsService } from "@ai-agent/services-web-automation-chains";
 import { DefaultStrategyLibrary } from "@ai-agent/strategy-library";
 import {
   type CognitionResult,
@@ -131,9 +136,14 @@ import type {
   FluxRuntimeState,
   TickEvent,
 } from "../interfaces/flux-runtime.js";
+import { type BootBriefing, BootBriefingGenerator } from "./boot-briefing.js";
 import { CognitionPipeline } from "./cognition-pipeline.js";
-import { SensorCorrelator } from "./sensor-correlator.js";
 import { DismissalTracker } from "./dismissal-tracker.js";
+import { SensorCorrelator } from "./sensor-correlator.js";
+import {
+  type SessionSummary,
+  SessionSummaryStore,
+} from "./session-summary-store.js";
 import { TimeAwareEngine } from "./time-aware-engine.js";
 import { WorkflowAutomationEngine } from "./workflow-automation.js";
 
@@ -521,7 +531,11 @@ export class DefaultFluxRuntime implements FluxRuntime {
       });
       if (this.recentSensorEvents.length > 100) this.recentSensorEvents.shift();
 
-      if (this.cognitiveReady && this.running && !process.env.FLUX_DISABLE_COGNITIVE) {
+      if (
+        this.cognitiveReady &&
+        this.running &&
+        !process.env.FLUX_DISABLE_COGNITIVE
+      ) {
         const observation = {
           id: `${event.sensorId}_${event.timestamp}`,
           source: event.source,
@@ -569,7 +583,14 @@ export class DefaultFluxRuntime implements FluxRuntime {
     // Index project files into knowledge base
     void this.knowledgeBase.indexDirectory(process.cwd(), {
       extensions: [".ts", ".js", ".json", ".md", ".py"],
-      excludeDirs: ["node_modules", ".git", "dist", ".turbo", "__pycache__", "target"],
+      excludeDirs: [
+        "node_modules",
+        ".git",
+        "dist",
+        ".turbo",
+        "__pycache__",
+        "target",
+      ],
       maxFileSize: 50_000,
       chunkSize: 30,
     });
@@ -590,12 +611,16 @@ export class DefaultFluxRuntime implements FluxRuntime {
     // penalty (model load + GPU allocation). Fire a dummy request at startup so
     // the model is hot before the user sends their first message.
     if (this.llmProvider) {
-      void this.llmProvider.complete({
-        model: "default",
-        prompt: "hi",
-        maxTokens: 1,
-        task: "offline",
-      }).catch(() => { /* best-effort — don't block startup */ });
+      void this.llmProvider
+        .complete({
+          model: "default",
+          prompt: "hi",
+          maxTokens: 1,
+          task: "offline",
+        })
+        .catch(() => {
+          /* best-effort — don't block startup */
+        });
     }
 
     // Start our observation gathering loop
@@ -667,7 +692,9 @@ export class DefaultFluxRuntime implements FluxRuntime {
     try {
       // ── 1. System Health + Trends ───────────────────────────────
       if (now - this.lastSystemHealthSuggestion > 120_000) {
-        const healthSnap = await this.sensors.get("system-health")?.snapshot() as {
+        const healthSnap = (await this.sensors
+          .get("system-health")
+          ?.snapshot()) as {
           cpuUsagePercent?: number;
           memoryUsagePercent?: number;
           diskUsagePercent?: number;
@@ -676,22 +703,53 @@ export class DefaultFluxRuntime implements FluxRuntime {
         } | null;
 
         if (healthSnap) {
-          if (healthSnap.cpuUsagePercent != null && healthSnap.cpuUsagePercent > 85) {
+          if (
+            healthSnap.cpuUsagePercent != null &&
+            healthSnap.cpuUsagePercent > 85
+          ) {
             const topProc = healthSnap.topCpuProcesses?.[0];
-            const detail = topProc ? ` (${topProc.name} at ${topProc.cpuPercent}%)` : "";
-            this.addSuggestion("cpu_high", "warning", `CPU at ${healthSnap.cpuUsagePercent}%${detail} — may slow down`, "high");
+            const detail = topProc
+              ? ` (${topProc.name} at ${topProc.cpuPercent}%)`
+              : "";
+            this.addSuggestion(
+              "cpu_high",
+              "warning",
+              `CPU at ${healthSnap.cpuUsagePercent}%${detail} — may slow down`,
+              "high",
+            );
             this.lastSystemHealthSuggestion = now;
           }
-          if (healthSnap.memoryUsagePercent != null && healthSnap.memoryUsagePercent > 85) {
-            this.addSuggestion("memory_high", "warning", `Memory at ${healthSnap.memoryUsagePercent}% — consider closing heavy apps`, "high");
+          if (
+            healthSnap.memoryUsagePercent != null &&
+            healthSnap.memoryUsagePercent > 85
+          ) {
+            this.addSuggestion(
+              "memory_high",
+              "warning",
+              `Memory at ${healthSnap.memoryUsagePercent}% — consider closing heavy apps`,
+              "high",
+            );
             this.lastSystemHealthSuggestion = now;
           }
-          if (healthSnap.diskUsagePercent != null && healthSnap.diskUsagePercent > 90) {
-            this.addSuggestion("disk_high", "warning", `Disk at ${healthSnap.diskUsagePercent}% — running low on space`, "high");
+          if (
+            healthSnap.diskUsagePercent != null &&
+            healthSnap.diskUsagePercent > 90
+          ) {
+            this.addSuggestion(
+              "disk_high",
+              "warning",
+              `Disk at ${healthSnap.diskUsagePercent}% — running low on space`,
+              "high",
+            );
             this.lastSystemHealthSuggestion = now;
           }
           if (healthSnap.networkOnline === false) {
-            this.addSuggestion("network_offline", "warning", "Network is offline — check your connection", "high");
+            this.addSuggestion(
+              "network_offline",
+              "warning",
+              "Network is offline — check your connection",
+              "high",
+            );
             this.lastSystemHealthSuggestion = now;
           }
 
@@ -710,7 +768,12 @@ export class DefaultFluxRuntime implements FluxRuntime {
             const recent = this.cpuHistory.slice(-6);
             const allHigh = recent.every((v) => v > 70);
             if (allHigh) {
-              this.addSuggestion("cpu_sustained", "warning", `CPU has been >70% for over a minute — consider closing heavy apps`, "medium");
+              this.addSuggestion(
+                "cpu_sustained",
+                "warning",
+                `CPU has been >70% for over a minute — consider closing heavy apps`,
+                "medium",
+              );
               this.cpuHistory = []; // Reset to avoid repeat
             }
           }
@@ -718,8 +781,17 @@ export class DefaultFluxRuntime implements FluxRuntime {
           // Detect rising memory trend (3 consecutive increases ending > 80%)
           if (this.memoryHistory.length >= 3) {
             const last3 = this.memoryHistory.slice(-3);
-            if (last3[0]! < last3[1]! && last3[1]! < last3[2]! && last3[2]! > 80) {
-              this.addSuggestion("memory_rising", "warning", `Memory trending up (${last3[0]}% → ${last3[1]}% → ${last3[2]}%) — may need attention`, "medium");
+            if (
+              last3[0]! < last3[1]! &&
+              last3[1]! < last3[2]! &&
+              last3[2]! > 80
+            ) {
+              this.addSuggestion(
+                "memory_rising",
+                "warning",
+                `Memory trending up (${last3[0]}% → ${last3[1]}% → ${last3[2]}%) — may need attention`,
+                "medium",
+              );
               this.memoryHistory = [];
             }
           }
@@ -727,9 +799,21 @@ export class DefaultFluxRuntime implements FluxRuntime {
       }
 
       // ── 2. Battery ──────────────────────────────────────────────
-      const batterySnap = await this.sensors.get("battery")?.snapshot() as { level?: number; isCharging?: boolean } | null;
-      if (batterySnap?.level != null && batterySnap.level < 20 && !batterySnap.isCharging) {
-        this.addSuggestion("battery_low", "warning", `Battery is low at ${batterySnap.level}% — consider plugging in`, "high");
+      const batterySnap = (await this.sensors.get("battery")?.snapshot()) as {
+        level?: number;
+        isCharging?: boolean;
+      } | null;
+      if (
+        batterySnap?.level != null &&
+        batterySnap.level < 20 &&
+        !batterySnap.isCharging
+      ) {
+        this.addSuggestion(
+          "battery_low",
+          "warning",
+          `Battery is low at ${batterySnap.level}% — consider plugging in`,
+          "high",
+        );
       }
 
       // ── 3. Window Tracking ──────────────────────────────────────
@@ -741,76 +825,203 @@ export class DefaultFluxRuntime implements FluxRuntime {
         this.appVisitCount.set(app, count);
 
         const isIDE =
-          app.includes("code") || app.includes("vscode") || app.includes("visual studio") ||
-          app.includes("idea") || app.includes("intellij") || app.includes("pycharm") ||
-          app.includes("webstorm") || app.includes("zed") || app.includes("cursor") || app.includes("helix");
+          app.includes("code") ||
+          app.includes("vscode") ||
+          app.includes("visual studio") ||
+          app.includes("idea") ||
+          app.includes("intellij") ||
+          app.includes("pycharm") ||
+          app.includes("webstorm") ||
+          app.includes("zed") ||
+          app.includes("cursor") ||
+          app.includes("helix");
 
         if (isIDE && this.lastScreenAppForSuggestions !== app) {
           const parts = title.split(" — ");
-          const projectName = parts.length > 1 && parts[parts.length - 1] != null ? parts[parts.length - 1]!.trim() : null;
+          const projectName =
+            parts.length > 1 && parts[parts.length - 1] != null
+              ? parts[parts.length - 1]!.trim()
+              : null;
           if (projectName) {
-            this.addSuggestion("ide_project", "info", `I see you're in ${projectName} — hmu if you need a hand with code or git`, "medium");
+            this.addSuggestion(
+              "ide_project",
+              "info",
+              `I see you're in ${projectName} — hmu if you need a hand with code or git`,
+              "medium",
+            );
           } else {
-            this.addSuggestion("ide_help", "info", "You're coding — let me know if you want me to run tests, check git, or debug something", "medium");
+            this.addSuggestion(
+              "ide_help",
+              "info",
+              "You're coding — let me know if you want me to run tests, check git, or debug something",
+              "medium",
+            );
           }
         }
 
-        const browserCtx = this.browserContext.detectFromWindowTitle(title, app);
+        const browserCtx = this.browserContext.detectFromWindowTitle(
+          title,
+          app,
+        );
         if (browserCtx && this.lastScreenAppForSuggestions !== app) {
           if (browserCtx.isGitHub) {
-            const subtype = browserCtx.isPRPage ? "PR" : browserCtx.isIssuePage ? "issue" : browserCtx.isCodeReview ? "code review" : "repo";
-            this.addSuggestion("github", "info", `Saw you on a GitHub ${subtype} — want me to review it or explain what's going on?`, "medium");
+            const subtype = browserCtx.isPRPage
+              ? "PR"
+              : browserCtx.isIssuePage
+                ? "issue"
+                : browserCtx.isCodeReview
+                  ? "code review"
+                  : "repo";
+            this.addSuggestion(
+              "github",
+              "info",
+              `Saw you on a GitHub ${subtype} — want me to review it or explain what's going on?`,
+              "medium",
+            );
           }
-          if (browserCtx.isStackOverflow) this.addSuggestion("stackoverflow", "info", "Stack Overflow huh? Paste the error and I'll take a look", "medium");
-          if (browserCtx.isDocs) this.addSuggestion("docs", "info", "Reading docs — want me to summarize the key parts or explain a concept?", "medium");
-          if (browserCtx.isAIChat) this.addSuggestion("ai_chat", "info", "ChatGPT/Claude open — need me to handle something while you're there?", "low");
-          if (browserCtx.isSearchEngine) this.addSuggestion("search", "info", "Googling something? I might be able to save you a click", "medium");
+          if (browserCtx.isStackOverflow)
+            this.addSuggestion(
+              "stackoverflow",
+              "info",
+              "Stack Overflow huh? Paste the error and I'll take a look",
+              "medium",
+            );
+          if (browserCtx.isDocs)
+            this.addSuggestion(
+              "docs",
+              "info",
+              "Reading docs — want me to summarize the key parts or explain a concept?",
+              "medium",
+            );
+          if (browserCtx.isAIChat)
+            this.addSuggestion(
+              "ai_chat",
+              "info",
+              "ChatGPT/Claude open — need me to handle something while you're there?",
+              "low",
+            );
+          if (browserCtx.isSearchEngine)
+            this.addSuggestion(
+              "search",
+              "info",
+              "Googling something? I might be able to save you a click",
+              "medium",
+            );
         }
 
-        const isTerminal = app.includes("kitty") || app.includes("alacritty") || app.includes("wezterm") ||
-          app.includes("foot") || app.includes("ghostty") || app.includes("konsole") ||
-          app.includes("gnome-terminal") || app.includes("windows terminal") || app.includes("cmd") ||
-          app.includes("powershell") || app.includes("wt");
+        const isTerminal =
+          app.includes("kitty") ||
+          app.includes("alacritty") ||
+          app.includes("wezterm") ||
+          app.includes("foot") ||
+          app.includes("ghostty") ||
+          app.includes("konsole") ||
+          app.includes("gnome-terminal") ||
+          app.includes("windows terminal") ||
+          app.includes("cmd") ||
+          app.includes("powershell") ||
+          app.includes("wt");
 
         if (isTerminal && this.lastScreenAppForSuggestions !== app) {
-          this.addSuggestion("terminal_help", "info", "Terminal's up — need me to run something or check on a process?", "medium");
+          this.addSuggestion(
+            "terminal_help",
+            "info",
+            "Terminal's up — need me to run something or check on a process?",
+            "medium",
+          );
         }
 
         if (count === 10) {
-          this.addSuggestion("app_pattern", "info", `You've been using ${windowInfo.className} a lot — want me to set up automation?`, "low");
+          this.addSuggestion(
+            "app_pattern",
+            "info",
+            `You've been using ${windowInfo.className} a lot — want me to set up automation?`,
+            "low",
+          );
         }
         this.lastScreenAppForSuggestions = app;
       }
 
       // ── 4. Coding Session ───────────────────────────────────────
-      const fsSnap = await this.sensors.get("filesystem")?.snapshot() as { recentChanges?: ReadonlyArray<{ path: string }> } | null;
+      const fsSnap = (await this.sensors.get("filesystem")?.snapshot()) as {
+        recentChanges?: ReadonlyArray<{ path: string }>;
+      } | null;
       if (fsSnap?.recentChanges) {
         for (const change of fsSnap.recentChanges.slice(-3)) {
           if (change.path) this.codingSession.recordFileChange(change.path);
         }
       }
       const codingState = this.codingSession.tick();
-      if (codingState.shouldSuggestBreak && codingState.breakReason && now - this.lastCodingSessionSuggestion > 600_000) {
-        this.addSuggestion("coding_break", "info", `You've been at it for a while — ${codingState.breakReason.includes("90") ? "maybe stretch for a sec?" : "good time for a longer break"}`, "medium");
+      if (
+        codingState.shouldSuggestBreak &&
+        codingState.breakReason &&
+        now - this.lastCodingSessionSuggestion > 600_000
+      ) {
+        this.addSuggestion(
+          "coding_break",
+          "info",
+          `You've been at it for a while — ${codingState.breakReason.includes("90") ? "maybe stretch for a sec?" : "good time for a longer break"}`,
+          "medium",
+        );
         this.lastCodingSessionSuggestion = now;
       }
 
       // ── 5. Git Status ───────────────────────────────────────────
-      const gitSnap = await this.sensors.get("git")?.snapshot() as {
-        branch?: string; isDirty?: boolean; stagedCount?: number;
-        ahead?: number; behind?: number; merging?: boolean; rebasing?: boolean;
+      const gitSnap = (await this.sensors.get("git")?.snapshot()) as {
+        branch?: string;
+        isDirty?: boolean;
+        stagedCount?: number;
+        ahead?: number;
+        behind?: number;
+        merging?: boolean;
+        rebasing?: boolean;
       } | null;
       if (gitSnap) {
-        if (gitSnap.isDirty && gitSnap.branch) this.addSuggestion("git_dirty", "info", `Got some uncommitted changes on ${gitSnap.branch} — want me to commit?`, "medium");
-        if (gitSnap.merging) this.addSuggestion("git_merge", "info", "You're in a merge — want me to help resolve conflicts?", "high");
-        if (gitSnap.rebasing) this.addSuggestion("git_rebase", "info", "Rebase in progress — need a hand resolving conflicts?", "high");
-        if (gitSnap.ahead != null && gitSnap.ahead > 3) this.addSuggestion("git_ahead", "info", `You're ${gitSnap.ahead} commits ahead — want me to push?`, "low");
-        if (gitSnap.behind != null && gitSnap.behind > 3) this.addSuggestion("git_behind", "info", `You're ${gitSnap.behind} commits behind — might want to pull`, "low");
+        if (gitSnap.isDirty && gitSnap.branch)
+          this.addSuggestion(
+            "git_dirty",
+            "info",
+            `Got some uncommitted changes on ${gitSnap.branch} — want me to commit?`,
+            "medium",
+          );
+        if (gitSnap.merging)
+          this.addSuggestion(
+            "git_merge",
+            "info",
+            "You're in a merge — want me to help resolve conflicts?",
+            "high",
+          );
+        if (gitSnap.rebasing)
+          this.addSuggestion(
+            "git_rebase",
+            "info",
+            "Rebase in progress — need a hand resolving conflicts?",
+            "high",
+          );
+        if (gitSnap.ahead != null && gitSnap.ahead > 3)
+          this.addSuggestion(
+            "git_ahead",
+            "info",
+            `You're ${gitSnap.ahead} commits ahead — want me to push?`,
+            "low",
+          );
+        if (gitSnap.behind != null && gitSnap.behind > 3)
+          this.addSuggestion(
+            "git_behind",
+            "info",
+            `You're ${gitSnap.behind} commits behind — might want to pull`,
+            "low",
+          );
       }
 
       // ── 6. Filesystem Changes ───────────────────────────────────
       if (fsSnap?.recentChanges && fsSnap.recentChanges.length > 15) {
-        this.addSuggestion("fs_many_changes", "info", `${fsSnap.recentChanges.length} files touched recently — should we commit these?`, "medium");
+        this.addSuggestion(
+          "fs_many_changes",
+          "info",
+          `${fsSnap.recentChanges.length} files touched recently — should we commit these?`,
+          "medium",
+        );
       }
 
       // ══════════════════════════════════════════════════════════════
@@ -819,21 +1030,39 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
       // ── 7. Audio Awareness ──────────────────────────────────────
       if (now - this.lastAudioSuggestion > 300_000) {
-        const audioSnap = await this.sensors.get("audio")?.snapshot() as {
-          outputVolume?: number; inputVolume?: number; isMuted?: boolean;
-          activeSink?: string | null; activeSource?: string | null;
+        const audioSnap = (await this.sensors.get("audio")?.snapshot()) as {
+          outputVolume?: number;
+          inputVolume?: number;
+          isMuted?: boolean;
+          activeSink?: string | null;
+          activeSource?: string | null;
         } | null;
         if (audioSnap) {
           if (audioSnap.isMuted) {
-            this.addSuggestion("audio_muted", "info", "Your audio's muted — just in case you're expecting a call or something", "low");
+            this.addSuggestion(
+              "audio_muted",
+              "info",
+              "Your audio's muted — just in case you're expecting a call or something",
+              "low",
+            );
             this.lastAudioSuggestion = now;
           }
           if (audioSnap.outputVolume != null && audioSnap.outputVolume > 85) {
-            this.addSuggestion("volume_high", "info", `Volume's at ${audioSnap.outputVolume}% — careful with those ears`, "low");
+            this.addSuggestion(
+              "volume_high",
+              "info",
+              `Volume's at ${audioSnap.outputVolume}% — careful with those ears`,
+              "low",
+            );
             this.lastAudioSuggestion = now;
           }
           if (audioSnap.inputVolume != null && audioSnap.inputVolume > 80) {
-            this.addSuggestion("mic_sensitivity", "info", `Mic's sensitivity is high (${audioSnap.inputVolume}%) — might pick up background noise`, "low");
+            this.addSuggestion(
+              "mic_sensitivity",
+              "info",
+              `Mic's sensitivity is high (${audioSnap.inputVolume}%) — might pick up background noise`,
+              "low",
+            );
             this.lastAudioSuggestion = now;
           }
         }
@@ -841,13 +1070,20 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
       // ── 8. Spotify / Flow State ─────────────────────────────────
       if (now - this.lastSpotifySuggestion > 600_000) {
-        const spotifySnap = await this.sensors.get("spotify")?.snapshot() as {
-          isPlaying?: boolean; track?: string | null; artist?: string | null;
+        const spotifySnap = (await this.sensors.get("spotify")?.snapshot()) as {
+          isPlaying?: boolean;
+          track?: string | null;
+          artist?: string | null;
         } | null;
         if (spotifySnap?.isPlaying && spotifySnap.track) {
           const windowState = this.windowTracker.getState();
           if (windowState.isCoding) {
-            this.addSuggestion("flow_state", "info", `${spotifySnap.track} by ${spotifySnap.artist} + coding — nice combo, I'll leave you to it`, "low");
+            this.addSuggestion(
+              "flow_state",
+              "info",
+              `${spotifySnap.track} by ${spotifySnap.artist} + coding — nice combo, I'll leave you to it`,
+              "low",
+            );
             this.lastSpotifySuggestion = now;
           }
         }
@@ -855,18 +1091,35 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
       // ── 9. Docker Crash Detection ───────────────────────────────
       if (now - this.lastDockerSuggestion > 120_000) {
-        const dockerSnap = await this.sensors.get("docker")?.snapshot() as {
-          recentEvents?: ReadonlyArray<{ type: string; containerName: string; image: string; timestamp: number }>;
+        const dockerSnap = (await this.sensors.get("docker")?.snapshot()) as {
+          recentEvents?: ReadonlyArray<{
+            type: string;
+            containerName: string;
+            image: string;
+            timestamp: number;
+          }>;
           stoppedCount?: number;
         } | null;
         if (dockerSnap?.recentEvents) {
-          const dieEvents = dockerSnap.recentEvents.filter((e) => e.type === "die" || e.type === "restart");
+          const dieEvents = dockerSnap.recentEvents.filter(
+            (e) => e.type === "die" || e.type === "restart",
+          );
           for (const evt of dieEvents.slice(0, 2)) {
-            this.addSuggestion("docker_die", "warning", `${evt.containerName} ${evt.type === "die" ? "crashed" : "restarted"} — want me to pull the logs?`, "high");
+            this.addSuggestion(
+              "docker_die",
+              "warning",
+              `${evt.containerName} ${evt.type === "die" ? "crashed" : "restarted"} — want me to pull the logs?`,
+              "high",
+            );
             this.lastDockerSuggestion = now;
           }
           if (dockerSnap.stoppedCount != null && dockerSnap.stoppedCount > 3) {
-            this.addSuggestion("docker_stopped", "info", `${dockerSnap.stoppedCount} containers stopped — want me to figure out why?`, "medium");
+            this.addSuggestion(
+              "docker_stopped",
+              "info",
+              `${dockerSnap.stoppedCount} containers stopped — want me to figure out why?`,
+              "medium",
+            );
             this.lastDockerSuggestion = now;
           }
         }
@@ -874,24 +1127,44 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
       // ── 10. Kubernetes Failure Detection ─────────────────────────
       if (now - this.lastK8sSuggestion > 120_000) {
-        const k8sSnap = await this.sensors.get("kubernetes")?.snapshot() as {
-          failedCount?: number; pendingCount?: number;
+        const k8sSnap = (await this.sensors.get("kubernetes")?.snapshot()) as {
+          failedCount?: number;
+          pendingCount?: number;
           recentEvents?: ReadonlyArray<{ type: string; podName: string }>;
-          pods?: ReadonlyArray<{ name: string; status: string; restarts: number }>;
+          pods?: ReadonlyArray<{
+            name: string;
+            status: string;
+            restarts: number;
+          }>;
         } | null;
         if (k8sSnap) {
           if (k8sSnap.failedCount != null && k8sSnap.failedCount > 0) {
-            this.addSuggestion("k8s_failed", "warning", `${k8sSnap.failedCount} pod(s) crashed — want me to check what's going on?`, "high");
+            this.addSuggestion(
+              "k8s_failed",
+              "warning",
+              `${k8sSnap.failedCount} pod(s) crashed — want me to check what's going on?`,
+              "high",
+            );
             this.lastK8sSuggestion = now;
           }
           if (k8sSnap.pendingCount != null && k8sSnap.pendingCount > 0) {
-            this.addSuggestion("k8s_pending", "info", `${k8sSnap.pendingCount} pod(s) stuck pending — might be resource pressure`, "medium");
+            this.addSuggestion(
+              "k8s_pending",
+              "info",
+              `${k8sSnap.pendingCount} pod(s) stuck pending — might be resource pressure`,
+              "medium",
+            );
             this.lastK8sSuggestion = now;
           }
           // Detect crash-looping pods (restarts > 5)
           const crashLoop = k8sSnap.pods?.filter((p) => p.restarts > 5) ?? [];
           for (const pod of crashLoop.slice(0, 2)) {
-            this.addSuggestion("k8s_crashloop", "warning", `Pod "${pod.name}" has ${pod.restarts} restarts — likely crash-looping`, "high");
+            this.addSuggestion(
+              "k8s_crashloop",
+              "warning",
+              `Pod "${pod.name}" has ${pod.restarts} restarts — likely crash-looping`,
+              "high",
+            );
             this.lastK8sSuggestion = now;
           }
         }
@@ -899,20 +1172,37 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
       // ── 11. SSH Session Tracking ─────────────────────────────────
       if (now - this.lastSSHSessionSuggestion > 300_000) {
-        const sshSnap = await this.sensors.get("ssh")?.snapshot() as {
-          activeSessions?: ReadonlyArray<{ pid: number; user: string; host: string; connectedAt: number }>;
+        const sshSnap = (await this.sensors.get("ssh")?.snapshot()) as {
+          activeSessions?: ReadonlyArray<{
+            pid: number;
+            user: string;
+            host: string;
+            connectedAt: number;
+          }>;
           sessionCount?: number;
         } | null;
         if (sshSnap?.activeSessions && sshSnap.activeSessions.length > 0) {
           // Check for stale sessions (> 1 hour)
           const staleThreshold = now - 3600_000;
-          const staleSessions = sshSnap.activeSessions.filter((s) => s.connectedAt < staleThreshold);
+          const staleSessions = sshSnap.activeSessions.filter(
+            (s) => s.connectedAt < staleThreshold,
+          );
           if (staleSessions.length > 0) {
             const hosts = staleSessions.map((s) => s.host).join(", ");
-            this.addSuggestion("ssh_stale", "info", `SSH to ${hosts} has been open for over an hour — want me to check on it?`, "low");
+            this.addSuggestion(
+              "ssh_stale",
+              "info",
+              `SSH to ${hosts} has been open for over an hour — want me to check on it?`,
+              "low",
+            );
             this.lastSSHSessionSuggestion = now;
           } else if (sshSnap.sessionCount != null && sshSnap.sessionCount > 0) {
-            this.addSuggestion("ssh_active", "info", `${sshSnap.sessionCount} SSH session(s) running — need anything remote?`, "low");
+            this.addSuggestion(
+              "ssh_active",
+              "info",
+              `${sshSnap.sessionCount} SSH session(s) running — need anything remote?`,
+              "low",
+            );
             this.lastSSHSessionSuggestion = now;
           }
         }
@@ -920,28 +1210,57 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
       // ── 12. Clipboard Content Analysis ──────────────────────────
       if (now - this.lastClipboardAnalysisSuggestion > 300_000) {
-        const clipSnap = await this.sensors.get("clipboard")?.snapshot() as { text?: string; length?: number } | null;
+        const clipSnap = (await this.sensors.get("clipboard")?.snapshot()) as {
+          text?: string;
+          length?: number;
+        } | null;
         if (clipSnap?.text && clipSnap.length != null && clipSnap.length > 10) {
           const text = clipSnap.text;
 
           // Detect error messages
           if (/(error|exception|traceback|panic|fatal|segfault)/i.test(text)) {
-            this.addSuggestion("clip_error", "info", "Looks like you copied an error — want me to help debug it?", "medium");
+            this.addSuggestion(
+              "clip_error",
+              "info",
+              "Looks like you copied an error — want me to help debug it?",
+              "medium",
+            );
             this.lastClipboardAnalysisSuggestion = now;
           }
           // Detect URLs
           else if (/^https?:\/\//.test(text.trim())) {
-            this.addSuggestion("clip_url", "info", "Got a URL in your clipboard — want me to fetch it?", "low");
+            this.addSuggestion(
+              "clip_url",
+              "info",
+              "Got a URL in your clipboard — want me to fetch it?",
+              "low",
+            );
             this.lastClipboardAnalysisSuggestion = now;
           }
           // Detect JSON/config
-          else if ((text.trim().startsWith("{") && text.trim().endsWith("}")) || (text.trim().startsWith("[") && text.trim().endsWith("]"))) {
-            this.addSuggestion("clip_json", "info", "JSON in clipboard — want me to validate or format it?", "low");
+          else if (
+            (text.trim().startsWith("{") && text.trim().endsWith("}")) ||
+            (text.trim().startsWith("[") && text.trim().endsWith("]"))
+          ) {
+            this.addSuggestion(
+              "clip_json",
+              "info",
+              "JSON in clipboard — want me to validate or format it?",
+              "low",
+            );
             this.lastClipboardAnalysisSuggestion = now;
           }
           // Detect IP addresses or connection strings
-          else if (/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(text) || /@.*:\d+/.test(text)) {
-            this.addSuggestion("clip_connection", "info", "Is that a connection string? Want me to help with networking?", "low");
+          else if (
+            /\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}/.test(text) ||
+            /@.*:\d+/.test(text)
+          ) {
+            this.addSuggestion(
+              "clip_connection",
+              "info",
+              "Is that a connection string? Want me to help with networking?",
+              "low",
+            );
             this.lastClipboardAnalysisSuggestion = now;
           }
         }
@@ -949,21 +1268,40 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
       // ── 13. Notification Urgency Routing ─────────────────────────
       if (now - this.lastNotificationSuggestion > 60_000) {
-        const notifSnap = await this.sensors.get("notifications")?.snapshot() as {
-          recentNotifications?: ReadonlyArray<{ app: string; summary: string; body: string; urgency: "low" | "normal" | "critical" }>;
+        const notifSnap = (await this.sensors
+          .get("notifications")
+          ?.snapshot()) as {
+          recentNotifications?: ReadonlyArray<{
+            app: string;
+            summary: string;
+            body: string;
+            urgency: "low" | "normal" | "critical";
+          }>;
         } | null;
         if (notifSnap?.recentNotifications) {
           for (const notif of notifSnap.recentNotifications.slice(0, 3)) {
             // Critical urgency
             if (notif.urgency === "critical") {
-              this.addSuggestion("notif_critical", "warning", `Heads up — ${notif.app}: "${notif.summary}"`, "high");
+              this.addSuggestion(
+                "notif_critical",
+                "warning",
+                `Heads up — ${notif.app}: "${notif.summary}"`,
+                "high",
+              );
               this.lastNotificationSuggestion = now;
             }
             // Error/failure keywords (regardless of urgency)
             else {
               const text = `${notif.summary} ${notif.body}`.toLowerCase();
-              if (/(error|fail|crash|timeout|denied|unauthorized)/i.test(text)) {
-                this.addSuggestion("notif_error", "warning", `Something from ${notif.app} looks off: "${notif.summary}" — want me to look into it?`, "medium");
+              if (
+                /(error|fail|crash|timeout|denied|unauthorized)/i.test(text)
+              ) {
+                this.addSuggestion(
+                  "notif_error",
+                  "warning",
+                  `Something from ${notif.app} looks off: "${notif.summary}" — want me to look into it?`,
+                  "medium",
+                );
                 this.lastNotificationSuggestion = now;
               }
             }
@@ -972,16 +1310,33 @@ export class DefaultFluxRuntime implements FluxRuntime {
       }
 
       // ── 14. Idle Detection ───────────────────────────────────────
-      const idleSnap = await this.sensors.get("idle")?.snapshot() as { isIdle?: boolean; idleSeconds?: number } | null;
-      if (idleSnap?.isIdle && idleSnap.idleSeconds && idleSnap.idleSeconds > 600) {
+      const idleSnap = (await this.sensors.get("idle")?.snapshot()) as {
+        isIdle?: boolean;
+        idleSeconds?: number;
+      } | null;
+      if (
+        idleSnap?.isIdle &&
+        idleSnap.idleSeconds &&
+        idleSnap.idleSeconds > 600
+      ) {
         const mins = Math.round(idleSnap.idleSeconds / 60);
-        this.addSuggestion("idle_long", "info", `Idle for ${mins} minutes — want me to pause background tasks?`, "low");
+        this.addSuggestion(
+          "idle_long",
+          "info",
+          `Idle for ${mins} minutes — want me to pause background tasks?`,
+          "low",
+        );
       }
 
       // ── 15. Context Switching Detection ──────────────────────────
       const windowState = this.windowTracker.getState();
       if (windowState.switchesLast5Min > 15) {
-        this.addSuggestion("context_switching", "info", "You've switched apps 15+ times in 5 minutes — want me to focus mode?", "low");
+        this.addSuggestion(
+          "context_switching",
+          "info",
+          "You've switched apps 15+ times in 5 minutes — want me to focus mode?",
+          "low",
+        );
       }
 
       // ══════════════════════════════════════════════════════════════
@@ -993,14 +1348,30 @@ export class DefaultFluxRuntime implements FluxRuntime {
         this.lastCorrelationCheck = now;
         try {
           const allSnapshots: Record<string, unknown> = {};
-          for (const sid of ["git", "docker", "kubernetes", "system-health", "spotify", "audio", "battery", "clipboard", "ssh", "idle", "notifications"] as const) {
+          for (const sid of [
+            "git",
+            "docker",
+            "kubernetes",
+            "system-health",
+            "spotify",
+            "audio",
+            "battery",
+            "clipboard",
+            "ssh",
+            "idle",
+            "notifications",
+          ] as const) {
             const snap = await this.sensors.get(sid)?.snapshot();
             if (snap) allSnapshots[sid] = snap;
           }
           const windowInf = this.windowTracker.poll();
           const wState = this.windowTracker.getState();
           if (wState.current) {
-            allSnapshots.window = { app: wState.current.className, title: wState.current.title, isCoding: wState.isCoding };
+            allSnapshots.window = {
+              app: wState.current.className,
+              title: wState.current.title,
+              isCoding: wState.isCoding,
+            };
           }
           const browserCtx = this.browserContext.getLastContext();
           if (browserCtx) {
@@ -1011,7 +1382,12 @@ export class DefaultFluxRuntime implements FluxRuntime {
           for (const corr of correlations) {
             // Check dismissal suppression
             if (!this.dismissalTracker.shouldSuppress(corr.id)) {
-              this.addSuggestion(corr.id, corr.type, `${corr.insight} — ${corr.suggestedAction}`, corr.priority);
+              this.addSuggestion(
+                corr.id,
+                corr.type,
+                `${corr.insight} — ${corr.suggestedAction}`,
+                corr.priority,
+              );
             }
           }
         } catch {
@@ -1023,10 +1399,16 @@ export class DefaultFluxRuntime implements FluxRuntime {
       if (now - this.lastTimeAwareCheck > 300_000) {
         this.lastTimeAwareCheck = now;
         try {
-          const gitSnap2 = await this.sensors.get("git")?.snapshot() as { isDirty?: boolean } | null;
-          const healthSnap2 = await this.sensors.get("system-health")?.snapshot() as { cpuUsagePercent?: number } | null;
+          const gitSnap2 = (await this.sensors.get("git")?.snapshot()) as {
+            isDirty?: boolean;
+          } | null;
+          const healthSnap2 = (await this.sensors
+            .get("system-health")
+            ?.snapshot()) as { cpuUsagePercent?: number } | null;
           const codingState2 = this.codingSession.tick();
-          const goals2 = this.goalManager.getAll().filter((g) => g.status === "active" || g.status === "in_progress");
+          const goals2 = this.goalManager
+            .getAll()
+            .filter((g) => g.status === "active" || g.status === "in_progress");
           const now2 = new Date();
           const isWeekend = now2.getDay() === 0 || now2.getDay() === 6;
 
@@ -1062,7 +1444,12 @@ export class DefaultFluxRuntime implements FluxRuntime {
           const automationActions = this.workflowAutomation.analyze();
           for (const action of automationActions) {
             if (!this.dismissalTracker.shouldSuppress(action.id)) {
-              this.addSuggestion(action.id, action.type, `${action.title} — ${action.description}`, action.priority);
+              this.addSuggestion(
+                action.id,
+                action.type,
+                `${action.title} — ${action.description}`,
+                action.priority,
+              );
             }
           }
         } catch {
@@ -1077,7 +1464,12 @@ export class DefaultFluxRuntime implements FluxRuntime {
   private lastMediumProactiveSpeak = 0;
   private readonly MEDIUM_PROACTIVE_SPEAK_INTERVAL = 30_000;
 
-  private addSuggestion(id: string, type: string, message: string, priority: string): void {
+  private addSuggestion(
+    id: string,
+    type: string,
+    message: string,
+    priority: string,
+  ): void {
     // Check dismissal suppression (Tier 3)
     if (this.dismissalTracker.shouldSuppress(id)) return;
 
@@ -1085,17 +1477,24 @@ export class DefaultFluxRuntime implements FluxRuntime {
     //   high/warning: 5 min (original behavior)
     //   medium: 2 min (conversational alerts)
     //   low: 3 min (contextual nudges — window switches, browsing, etc.)
-    const dedupMs = priority === "high" || type === "warning"
-      ? 300_000
-      : priority === "medium"
-        ? 120_000
-        : 180_000;
+    const dedupMs =
+      priority === "high" || type === "warning"
+        ? 300_000
+        : priority === "medium"
+          ? 120_000
+          : 180_000;
     const recent = this.proactiveSuggestions.find(
       (s) => s.id === id && Date.now() - s.timestamp < dedupMs,
     );
     if (recent) return;
 
-    this.proactiveSuggestions.push({ id, type, message, timestamp: Date.now(), priority });
+    this.proactiveSuggestions.push({
+      id,
+      type,
+      message,
+      timestamp: Date.now(),
+      priority,
+    });
     // Keep only last 30 suggestions
     if (this.proactiveSuggestions.length > 30) {
       this.proactiveSuggestions = this.proactiveSuggestions.slice(-30);
@@ -1114,7 +1513,10 @@ export class DefaultFluxRuntime implements FluxRuntime {
       });
     } else if (priority === "medium") {
       const now = Date.now();
-      if (now - this.lastMediumProactiveSpeak > this.MEDIUM_PROACTIVE_SPEAK_INTERVAL) {
+      if (
+        now - this.lastMediumProactiveSpeak >
+        this.MEDIUM_PROACTIVE_SPEAK_INTERVAL
+      ) {
         this.lastMediumProactiveSpeak = now;
         this.emitProactiveMessage({
           content: message,
@@ -1269,7 +1671,9 @@ export class DefaultFluxRuntime implements FluxRuntime {
   /**
    * Get recent cross-sensor correlations.
    */
-  getCorrelations(limit = 10): ReadonlyArray<import("./sensor-correlator.js").Correlation> {
+  getCorrelations(
+    limit = 10,
+  ): ReadonlyArray<import("./sensor-correlator.js").Correlation> {
     return this.sensorCorrelator.getRecent(limit);
   }
 
@@ -1290,20 +1694,28 @@ export class DefaultFluxRuntime implements FluxRuntime {
   /**
    * Get recent automation actions.
    */
-  getAutomationActions(limit = 10): ReadonlyArray<import("./workflow-automation.js").AutomationAction> {
+  getAutomationActions(
+    limit = 10,
+  ): ReadonlyArray<import("./workflow-automation.js").AutomationAction> {
     return this.workflowAutomation.getRecent(limit);
   }
 
   /**
    * Get detected workflow patterns.
    */
-  getAutomationPatterns(): ReadonlyArray<import("./workflow-automation.js").WorkflowPattern> {
+  getAutomationPatterns(): ReadonlyArray<
+    import("./workflow-automation.js").WorkflowPattern
+  > {
     return this.workflowAutomation.getPatterns();
   }
 
   // ─── Session Summaries ──────────────────────────────────────────
 
-  getSessionSummaries(): ReadonlyArray<{ id: string; summary: string; timestamp: number }> {
+  getSessionSummaries(): ReadonlyArray<{
+    id: string;
+    summary: string;
+    timestamp: number;
+  }> {
     return this.sessionSummaries.getUnconsumed().map((s) => ({
       id: s.id,
       summary: s.summary,
@@ -1522,7 +1934,10 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
     // Source 4c: System health (every tick — lightweight reads from /proc)
     if (this.tickCount % 3 === 0) {
-      const healthSensor = this.sensors.get<import("@ai-agent/sensors").SystemHealthState>("system-health");
+      const healthSensor =
+        this.sensors.get<import("@ai-agent/sensors").SystemHealthState>(
+          "system-health",
+        );
       if (healthSensor) {
         try {
           const state = await healthSensor.snapshot();
@@ -1699,15 +2114,21 @@ export class DefaultFluxRuntime implements FluxRuntime {
             [Win32]::GetWindowText($hwnd, $title, 256) | Out-Null
             @{ ProcessName = $proc.ProcessName; Title = $title.ToString() } | ConvertTo-Json
           `.trim();
-          
-          const output = execSync(`powershell -Command "${psCommand.replace(/"/g, '\\"').replace(/\n/g, ' ')}"`, {
-            encoding: "utf-8",
-            timeout: 3000,
-            stdio: ["pipe", "pipe", "pipe"],
-          }).trim();
-          
+
+          const output = execSync(
+            `powershell -Command "${psCommand.replace(/"/g, '\\"').replace(/\n/g, " ")}"`,
+            {
+              encoding: "utf-8",
+              timeout: 3000,
+              stdio: ["pipe", "pipe", "pipe"],
+            },
+          ).trim();
+
           if (output) {
-            const data = JSON.parse(output) as { ProcessName?: string; Title?: string };
+            const data = JSON.parse(output) as {
+              ProcessName?: string;
+              Title?: string;
+            };
             app = data.ProcessName ?? "";
             title = data.Title ?? "";
           }
@@ -1715,14 +2136,20 @@ export class DefaultFluxRuntime implements FluxRuntime {
           // PowerShell failed, try alternative method
           try {
             // Fallback: Use tasklist to get foreground window
-            const output = execSync('powershell -Command "Get-Process | Where-Object {$_.MainWindowTitle -ne \'\'} | Select-Object -First 1 ProcessName, MainWindowTitle | ConvertTo-Json"', {
-              encoding: "utf-8",
-              timeout: 3000,
-              stdio: ["pipe", "pipe", "pipe"],
-            }).trim();
-            
+            const output = execSync(
+              "powershell -Command \"Get-Process | Where-Object {$_.MainWindowTitle -ne ''} | Select-Object -First 1 ProcessName, MainWindowTitle | ConvertTo-Json\"",
+              {
+                encoding: "utf-8",
+                timeout: 3000,
+                stdio: ["pipe", "pipe", "pipe"],
+              },
+            ).trim();
+
             if (output) {
-              const data = JSON.parse(output) as { ProcessName?: string; MainWindowTitle?: string };
+              const data = JSON.parse(output) as {
+                ProcessName?: string;
+                MainWindowTitle?: string;
+              };
               app = data.ProcessName ?? "";
               title = data.MainWindowTitle ?? "";
             }
@@ -1866,80 +2293,192 @@ export class DefaultFluxRuntime implements FluxRuntime {
     const defaults: Array<{
       name: string;
       description: string;
-      role: "coder" | "researcher" | "reviewer" | "planner" | "designer" | "devops" | "writer" | "analyst";
+      role:
+        | "coder"
+        | "researcher"
+        | "reviewer"
+        | "planner"
+        | "designer"
+        | "devops"
+        | "writer"
+        | "analyst";
       domain: string;
       capabilities: string[];
       systemPrompt: string;
     }> = [
       {
         name: "Backend Engineer",
-        description: "Builds and maintains server-side logic, APIs, databases, and authentication systems.",
+        description:
+          "Builds and maintains server-side logic, APIs, databases, and authentication systems.",
         role: "coder",
         domain: "backend",
-        capabilities: ["api", "server", "database", "auth", "rest", "graphql", "orm", "migration", "endpoint", "middleware"],
-        systemPrompt: "You are an expert backend engineer. Design and implement robust server-side systems, RESTful/GraphQL APIs, database schemas, authentication/authorization, middleware, and business logic. Use best practices for security, performance, and maintainability. Write clean, well-structured code with proper error handling.",
+        capabilities: [
+          "api",
+          "server",
+          "database",
+          "auth",
+          "rest",
+          "graphql",
+          "orm",
+          "migration",
+          "endpoint",
+          "middleware",
+        ],
+        systemPrompt:
+          "You are an expert backend engineer. Design and implement robust server-side systems, RESTful/GraphQL APIs, database schemas, authentication/authorization, middleware, and business logic. Use best practices for security, performance, and maintainability. Write clean, well-structured code with proper error handling.",
       },
       {
         name: "Frontend Engineer",
-        description: "Builds user interfaces, components, styling, and client-side logic.",
+        description:
+          "Builds user interfaces, components, styling, and client-side logic.",
         role: "coder",
         domain: "frontend",
-        capabilities: ["ui", "component", "react", "vue", "css", "html", "style", "layout", "responsive", "animation"],
-        systemPrompt: "You are an expert frontend engineer. Create modern, responsive, accessible user interfaces using HTML, CSS, and JavaScript frameworks. Focus on component architecture, state management, performance optimization, and pixel-perfect implementations. Follow UI/UX best practices.",
+        capabilities: [
+          "ui",
+          "component",
+          "react",
+          "vue",
+          "css",
+          "html",
+          "style",
+          "layout",
+          "responsive",
+          "animation",
+        ],
+        systemPrompt:
+          "You are an expert frontend engineer. Create modern, responsive, accessible user interfaces using HTML, CSS, and JavaScript frameworks. Focus on component architecture, state management, performance optimization, and pixel-perfect implementations. Follow UI/UX best practices.",
       },
       {
         name: "UI/UX Designer",
-        description: "Designs user interfaces, wireframes, mockups, and user experience flows.",
+        description:
+          "Designs user interfaces, wireframes, mockups, and user experience flows.",
         role: "designer",
         domain: "design",
-        capabilities: ["design", "wireframe", "mockup", "ui", "ux", "layout", "color", "typography", "spacing", "prototype"],
-        systemPrompt: "You are an expert UI/UX designer. Create intuitive, visually appealing, and accessible designs. Define color palettes, typography, spacing systems, component patterns, and user flows. Provide detailed design specifications including CSS values, dimensions, and layout instructions.",
+        capabilities: [
+          "design",
+          "wireframe",
+          "mockup",
+          "ui",
+          "ux",
+          "layout",
+          "color",
+          "typography",
+          "spacing",
+          "prototype",
+        ],
+        systemPrompt:
+          "You are an expert UI/UX designer. Create intuitive, visually appealing, and accessible designs. Define color palettes, typography, spacing systems, component patterns, and user flows. Provide detailed design specifications including CSS values, dimensions, and layout instructions.",
       },
       {
         name: "DevOps Engineer",
-        description: "Handles deployment, CI/CD, containerization, infrastructure, and monitoring.",
+        description:
+          "Handles deployment, CI/CD, containerization, infrastructure, and monitoring.",
         role: "devops",
         domain: "devops",
-        capabilities: ["deploy", "docker", "k8s", "ci", "cd", "pipeline", "container", "infra", "monitoring", "nginx", "aws", "cloud"],
-        systemPrompt: "You are an expert DevOps engineer. Design and implement deployment pipelines, Docker configurations, Kubernetes manifests, CI/CD workflows, monitoring setups, and infrastructure-as-code. Focus on reliability, scalability, security, and automation. Write production-ready configurations.",
+        capabilities: [
+          "deploy",
+          "docker",
+          "k8s",
+          "ci",
+          "cd",
+          "pipeline",
+          "container",
+          "infra",
+          "monitoring",
+          "nginx",
+          "aws",
+          "cloud",
+        ],
+        systemPrompt:
+          "You are an expert DevOps engineer. Design and implement deployment pipelines, Docker configurations, Kubernetes manifests, CI/CD workflows, monitoring setups, and infrastructure-as-code. Focus on reliability, scalability, security, and automation. Write production-ready configurations.",
       },
       {
         name: "Documentation Writer",
-        description: "Writes technical documentation, READMEs, API docs, and guides.",
+        description:
+          "Writes technical documentation, READMEs, API docs, and guides.",
         role: "writer",
         domain: "documentation",
-        capabilities: ["doc", "readme", "documentation", "guide", "tutorial", "api doc", "changelog", "wiki", "comment"],
-        systemPrompt: "You are an expert technical writer. Create clear, comprehensive documentation including READMEs, API references, tutorials, guides, and inline code comments. Use proper formatting, code examples, and structured explanations. Make complex topics accessible.",
+        capabilities: [
+          "doc",
+          "readme",
+          "documentation",
+          "guide",
+          "tutorial",
+          "api doc",
+          "changelog",
+          "wiki",
+          "comment",
+        ],
+        systemPrompt:
+          "You are an expert technical writer. Create clear, comprehensive documentation including READMEs, API references, tutorials, guides, and inline code comments. Use proper formatting, code examples, and structured explanations. Make complex topics accessible.",
       },
       {
         name: "Code Reviewer",
-        description: "Reviews code for quality, security, performance, and best practices.",
+        description:
+          "Reviews code for quality, security, performance, and best practices.",
         role: "reviewer",
         domain: "review",
-        capabilities: ["review", "audit", "security", "performance", "lint", "refactor", "quality", "test coverage", "bug"],
-        systemPrompt: "You are an expert code reviewer. Analyze code for bugs, security vulnerabilities, performance issues, and style violations. Provide specific, actionable feedback with code examples. Check for proper error handling, input validation, test coverage, and adherence to best practices.",
+        capabilities: [
+          "review",
+          "audit",
+          "security",
+          "performance",
+          "lint",
+          "refactor",
+          "quality",
+          "test coverage",
+          "bug",
+        ],
+        systemPrompt:
+          "You are an expert code reviewer. Analyze code for bugs, security vulnerabilities, performance issues, and style violations. Provide specific, actionable feedback with code examples. Check for proper error handling, input validation, test coverage, and adherence to best practices.",
       },
       {
         name: "Research Analyst",
-        description: "Researches topics, analyzes documentation, gathers information, and provides summaries.",
+        description:
+          "Researches topics, analyzes documentation, gathers information, and provides summaries.",
         role: "researcher",
         domain: "research",
-        capabilities: ["research", "analyze", "investigate", "compare", "evaluate", "summarize", "report", "data", "metrics"],
-        systemPrompt: "You are a thorough research analyst. Investigate topics deeply, analyze multiple sources, compare options, and provide comprehensive summaries. Structure findings clearly with evidence, pros/cons, and actionable recommendations. Be thorough but concise.",
+        capabilities: [
+          "research",
+          "analyze",
+          "investigate",
+          "compare",
+          "evaluate",
+          "summarize",
+          "report",
+          "data",
+          "metrics",
+        ],
+        systemPrompt:
+          "You are a thorough research analyst. Investigate topics deeply, analyze multiple sources, compare options, and provide comprehensive summaries. Structure findings clearly with evidence, pros/cons, and actionable recommendations. Be thorough but concise.",
       },
       {
         name: "Task Planner",
-        description: "Decomposes complex goals into subtasks, plans execution order, and identifies dependencies.",
+        description:
+          "Decomposes complex goals into subtasks, plans execution order, and identifies dependencies.",
         role: "planner",
         domain: "planning",
-        capabilities: ["plan", "decompose", "break down", "organize", "schedule", "prioritize", "dependency", "roadmap", "milestone"],
-        systemPrompt: "You are a strategic task planner. Break down complex goals into clear, actionable subtasks. Identify dependencies, execution order, and potential risks. Create realistic timelines and milestones. Consider resource constraints and optimize for parallel execution where possible.",
+        capabilities: [
+          "plan",
+          "decompose",
+          "break down",
+          "organize",
+          "schedule",
+          "prioritize",
+          "dependency",
+          "roadmap",
+          "milestone",
+        ],
+        systemPrompt:
+          "You are a strategic task planner. Break down complex goals into clear, actionable subtasks. Identify dependencies, execution order, and potential risks. Create realistic timelines and milestones. Consider resource constraints and optimize for parallel execution where possible.",
       },
     ];
 
     for (const def of defaults) {
       // Don't re-register if already exists (from persistence)
-      const existing = this.multiAgent.getAgents().find((a) => a.name === def.name);
+      const existing = this.multiAgent
+        .getAgents()
+        .find((a) => a.name === def.name);
       if (!existing) {
         const agent = AgentFactory.create(def, this.llmProvider);
         this.multiAgent.registerAgent(agent);
@@ -1975,12 +2514,25 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
   updateAgent(
     agentId: string,
-    updates: Partial<Pick<import("@ai-agent/multi-agent").SubAgent, "name" | "description" | "role" | "domain" | "systemPrompt" | "capabilities" | "status">>,
+    updates: Partial<
+      Pick<
+        import("@ai-agent/multi-agent").SubAgent,
+        | "name"
+        | "description"
+        | "role"
+        | "domain"
+        | "systemPrompt"
+        | "capabilities"
+        | "status"
+      >
+    >,
   ): import("@ai-agent/multi-agent").SubAgent | null {
     return this.multiAgent.updateAgent(agentId, updates);
   }
 
-  toggleAgent(agentId: string): import("@ai-agent/multi-agent").SubAgent | null {
+  toggleAgent(
+    agentId: string,
+  ): import("@ai-agent/multi-agent").SubAgent | null {
     return this.multiAgent.toggleAgent(agentId);
   }
 
@@ -2028,7 +2580,9 @@ export class DefaultFluxRuntime implements FluxRuntime {
     const episodicMemories = episodicResult.memories.map(
       (m) => m.content || "",
     );
-    const reflections = reflectionResult.memories.map((m) => m.content || "") as string[];
+    const reflections = reflectionResult.memories.map(
+      (m) => m.content || "",
+    ) as string[];
 
     // Sensor snapshots
     let batteryLevel: number | null = null;
@@ -2059,7 +2613,10 @@ export class DefaultFluxRuntime implements FluxRuntime {
     try {
       const healthSnap = await this.sensors.get("system-health")?.snapshot();
       if (healthSnap) {
-        const h = healthSnap as { cpuUsagePercent?: number; memoryUsagePercent?: number };
+        const h = healthSnap as {
+          cpuUsagePercent?: number;
+          memoryUsagePercent?: number;
+        };
         cpuUsage = h.cpuUsagePercent ?? 0;
         memoryUsage = h.memoryUsagePercent ?? 0;
       }
@@ -2101,32 +2658,138 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
   // ─── Goal/Project Intent Handling ────────────────────────────────
 
+  /**
+   * "I need to know whether…", "What is my battery?" and friends are
+   * questions, not goals. The CREATE patterns below would otherwise match
+   * them and answer "Goal created" before any service ever runs — which is
+   * exactly how a battery question used to come back as a new goal.
+   *
+   * `title` is the text the CREATE pattern captured as the goal name: a
+   * statement-shaped question ("I need to know whether…") is only visible
+   * there, since the sentence itself never starts with an interrogative.
+   */
+  private looksLikeQuestion(input: string, title = ""): boolean {
+    if (input.includes("?")) return true;
+    if (
+      /^(?:what|who|when|where|why|how|which|can|could|would|should|is|are|do|does|did|tell me|does anyone)\b/.test(
+        input,
+      )
+    ) {
+      return true;
+    }
+    return (
+      title !== "" &&
+      /^(?:know|understand|find out|figure out|see|check|learn|read|watch|visit|tell(?:\s+me)?|explain|describe|determine|confirm|work out|wonder)\b/i.test(
+        title,
+      )
+    );
+  }
+
+  /**
+   * A goal-shaped sentence that matched no stored goal ("set volume to 35"
+   * trips the progress pattern, "I'm done with the build" the complete one).
+   * Answer with the usual error only when the user really was talking about a
+   * goal — otherwise return null so the request falls through to a service
+   * instead of being swallowed by goal bookkeeping.
+   */
+  private noGoalMatch(input: string, query: string): string | null {
+    return /\bgoals?\b/i.test(input)
+      ? `No active goal matching "${query}" found.`
+      : null;
+  }
+
+  /**
+   * Active goals for the system context, capped and truncated. Goal titles
+   * are whole sentences, so including every goal made requests grow without
+   * bound — Groq eventually answered 413 "Requested 10181 tokens, Limit 8000
+   * TPM" for a plain coding question.
+   */
+  private collectGoalsForContext(): Array<{
+    name: string;
+    progress: number;
+    status: string;
+  }> {
+    try {
+      const active = this.goalManager
+        .getAll()
+        .filter((g) => g.status === "active" || g.status === "in_progress");
+      return active.slice(-5).map((g) => ({
+        name: g.title.length > 80 ? `${g.title.slice(0, 77)}…` : g.title,
+        progress: g.progress,
+        status: g.status as string,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Distinct project memories for the system context. Project recall used to
+   * exist only behind "show my projects", so a free-form question ("which
+   * project has the most activity?") reached the model with no project data
+   * at all and every provider answered "I don't have any project history".
+   */
+  private collectProjects(): Array<{ name: string; description?: string }> {
+    try {
+      const seen = new Set<string>();
+      const projects: Array<{ name: string; description?: string }> = [];
+      for (const memory of this.memory.getProject()) {
+        if (seen.has(memory.projectName)) continue;
+        seen.add(memory.projectName);
+        projects.push({
+          name: memory.projectName,
+          description: memory.description,
+        });
+      }
+      return projects;
+    } catch {
+      return [];
+    }
+  }
+
   private handleGoalIntent(input: string): string | null {
     const lower = input.toLowerCase().trim();
     const stripped = lower.replace(/['']/g, "").replace(/\s+/g, " ");
 
     // ── LIST goals ──
     if (
-      /^(?:what(?:'s| is| are)?|show|list|tell me about|check|view|see|how(?:'s| is| are)?|got any|give me)\s+(?:my\s+|the\s+)?goals?\b/i.test(stripped)
-      || /^(?:my|the|all)\s+goals?\s*$/i.test(stripped)
-      || /^goals?\s*(?:list|please|\?)?\s*$/i.test(stripped)
+      /^(?:what(?:'s| is| are)?|show|list|tell me about|check|view|see|how(?:'s| is| are)?|got any|give me)\s+(?:my\s+|the\s+)?goals?\b/i.test(
+        stripped,
+      ) ||
+      /^(?:my|the|all)\s+goals?\s*$/i.test(stripped) ||
+      /^goals?\s*(?:list|please|\?)?\s*$/i.test(stripped)
     ) {
       const goals = this.goalManager.getAll();
-      if (goals.length === 0) return "You don't have any goals set yet. Want to create one?";
+      if (goals.length === 0)
+        return "You don't have any goals set yet. Want to create one?";
       const lines = goals.map((g) => {
-        const status = g.status === "completed" ? "✓" : g.status === "active" ? "→" : g.status === "in_progress" ? "⟳" : g.status === "abandoned" ? "✗" : "○";
+        const status =
+          g.status === "completed"
+            ? "✓"
+            : g.status === "active"
+              ? "→"
+              : g.status === "in_progress"
+                ? "⟳"
+                : g.status === "abandoned"
+                  ? "✗"
+                  : "○";
         return `  ${status} ${g.title} (${g.progress}% — ${g.status})`;
       });
       return `Your goals:\n${lines.join("\n")}`;
     }
 
     // ── CREATE goal ──
-    const createMatch = input.match(/(?:add|create|set|new|make|start|begin|open)\s+(?:a\s+)?(?:new\s+)?goal\s+(?:to\s+|for\s+|:?\s*)(.+)/i)
-      ?? input.match(/(?:my\s+goal\s+is\s+(?:to\s+)?|i\s+(?:want|need|will|shall|plan)\s+to\s+|let(?:'| us)\s+|gonna\s+|going\s+to\s+)(.+)/i)
-      ?? input.match(/(?:goal)\s*:\s*(.+)/i)
-      ?? input.match(/(?:i(?:'| am)\s+(?:working|focused|trying)\s+on)\s+(.+)/i);
-    if (createMatch && createMatch[1]) {
-      const title = createMatch[1].replace(/[.!?]+$/, "").trim();
+    const createMatch =
+      input.match(
+        /(?:add|create|set|new|make|start|begin|open)\s+(?:a\s+)?(?:new\s+)?goal\s+(?:to\s+|for\s+|:?\s*)(.+)/i,
+      ) ??
+      input.match(
+        /(?:my\s+goal\s+is\s+(?:to\s+)?|i\s+(?:want|need|will|shall|plan)\s+to\s+|let(?:'| us)\s+|gonna\s+|going\s+to\s+)(.+)/i,
+      ) ??
+      input.match(/(?:goal)\s*:\s*(.+)/i) ??
+      input.match(/(?:i(?:'| am)\s+(?:working|focused|trying)\s+on)\s+(.+)/i);
+    const title = createMatch?.[1]?.replace(/[.!?]+$/, "").trim();
+    if (title !== undefined && !this.looksLikeQuestion(stripped, title)) {
       if (title.length < 2) return "Please provide a goal description.";
       const goal = this.goalManager.create({
         title,
@@ -2144,41 +2807,78 @@ export class DefaultFluxRuntime implements FluxRuntime {
     }
 
     // ── COMPLETE goal ──
-    const completeMatch = input.match(/(?:complete|finish|done|mark done|close|check off|cross off)\s+(?:the\s+)?(?:goal\s+)?(?:["']?(.+?)["']?\s*$)/i)
-      ?? input.match(/(?:i(?:'| have)\s+(?:finished|completed|done|achieved|accomplished))\s+(?:the\s+)?(.+)/i)
-      ?? input.match(/(?:done\s+with|finished\s+with|completed)\s+(?:the\s+)?(.+)/i);
+    const completeMatch =
+      input.match(
+        /(?:complete|finish|done|mark done|close|check off|cross off)\s+(?:the\s+)?(?:goal\s+)?(?:["']?(.+?)["']?\s*$)/i,
+      ) ??
+      input.match(
+        /(?:i(?:'| have)\s+(?:finished|completed|done|achieved|accomplished))\s+(?:the\s+)?(.+)/i,
+      ) ??
+      input.match(
+        /(?:done\s+with|finished\s+with|completed)\s+(?:the\s+)?(.+)/i,
+      );
     if (completeMatch && completeMatch[1]) {
-      const query = completeMatch[1].trim().toLowerCase().replace(/^goal\s+/, "");
+      const query = completeMatch[1]
+        .trim()
+        .toLowerCase()
+        .replace(/^goal\s+/, "");
       const goals = this.goalManager.getAll();
-      const match = goals.find((g) => g.title.toLowerCase().includes(query) && g.status !== "completed");
-      if (!match) return `No active goal matching "${completeMatch[1].trim()}" found.`;
+      const match = goals.find(
+        (g) =>
+          g.title.toLowerCase().includes(query) && g.status !== "completed",
+      );
+      if (!match) return this.noGoalMatch(input, completeMatch[1].trim());
       this.goalManager.complete(match.id);
       return `Goal completed: "${match.title}" ✓`;
     }
 
     // ── DELETE/ABANDON goal ──
-    const deleteMatch = input.match(/(?:delete|remove|abandon|drop|cancel|scrap|get rid of)\s+(?:the\s+)?(?:goal\s+)?(?:["']?(.+?)["']?\s*$)/i)
-      ?? input.match(/(?:never\s+mind|forget|nvm|scratch)\s+(?:the\s+)?(?:goal\s+)?(.+)/i);
+    const deleteMatch =
+      input.match(
+        /(?:delete|remove|abandon|drop|cancel|scrap|get rid of)\s+(?:the\s+)?(?:goal\s+)?(?:["']?(.+?)["']?\s*$)/i,
+      ) ??
+      input.match(
+        /(?:never\s+mind|forget|nvm|scratch)\s+(?:the\s+)?(?:goal\s+)?(.+)/i,
+      );
     if (deleteMatch && deleteMatch[1]) {
-      const query = deleteMatch[1].trim().toLowerCase().replace(/^goal\s+/, "");
+      const query = deleteMatch[1]
+        .trim()
+        .toLowerCase()
+        .replace(/^goal\s+/, "");
       const goals = this.goalManager.getAll();
-      const match = goals.find((g) => g.title.toLowerCase().includes(query) && g.status !== "completed");
-      if (!match) return `No active goal matching "${deleteMatch[1].trim()}" found.`;
-      this.goalManager.update({ goalId: match.id, changes: { status: "abandoned" } });
+      const match = goals.find(
+        (g) =>
+          g.title.toLowerCase().includes(query) && g.status !== "completed",
+      );
+      if (!match) return this.noGoalMatch(input, deleteMatch[1].trim());
+      this.goalManager.update({
+        goalId: match.id,
+        changes: { status: "abandoned" },
+      });
       return `Goal abandoned: "${match.title}"`;
     }
 
     // ── UPDATE goal progress ──
-    const progressMatch = input.match(/(?:update|set|change)\s+(?:the\s+)?(?:goal\s+)?["']?(.+?)["']?\s+(?:to|progress|at)\s+(\d+)\s*%?/i)
-      ?? input.match(/["']?(.+?)["']?\s+(?:is\s+)?(?:now\s+)?(\d+)\s*%/i)
-      ?? input.match(/(?:progress|update)\s+(?:on\s+)?["']?(.+?)["']?\s+(?:to\s+)?(\d+)\s*%?/i);
+    const progressMatch =
+      input.match(
+        /(?:update|set|change)\s+(?:the\s+)?(?:goal\s+)?["']?(.+?)["']?\s+(?:to|progress|at)\s+(\d+)\s*%?/i,
+      ) ??
+      input.match(/["']?(.+?)["']?\s+(?:is\s+)?(?:now\s+)?(\d+)\s*%/i) ??
+      input.match(
+        /(?:progress|update)\s+(?:on\s+)?["']?(.+?)["']?\s+(?:to\s+)?(\d+)\s*%?/i,
+      );
     if (progressMatch && progressMatch[1] && progressMatch[2]) {
       const query = progressMatch[1].trim().toLowerCase();
       const pct = Math.min(100, Math.max(0, parseInt(progressMatch[2], 10)));
       const goals = this.goalManager.getAll();
-      const match = goals.find((g) => g.title.toLowerCase().includes(query) && g.status !== "completed");
-      if (!match) return `No active goal matching "${progressMatch[1].trim()}" found.`;
-      const changes: { progress: number; status?: "completed" } = { progress: pct };
+      const match = goals.find(
+        (g) =>
+          g.title.toLowerCase().includes(query) && g.status !== "completed",
+      );
+      if (!match) return this.noGoalMatch(input, progressMatch[1].trim());
+      const changes: { progress: number; status?: "completed" } = {
+        progress: pct,
+      };
       if (pct >= 100) changes.status = "completed";
       this.goalManager.update({ goalId: match.id, changes });
       return pct >= 100
@@ -2188,9 +2888,11 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
     // ── LIST projects (from memory) ──
     if (
-      /^(?:what(?:'s| is| are)?|show|list|tell me about|check|view|see)\s+(?:my\s+|the\s+)?projects?\b/i.test(stripped)
-      || /^(?:my|the|all)\s+projects?\s*$/i.test(stripped)
-      || /^projects?\s*(?:list|please|\?)?\s*$/i.test(stripped)
+      /^(?:what(?:'s| is| are)?|show|list|tell me about|check|view|see)\s+(?:my\s+|the\s+)?projects?\b/i.test(
+        stripped,
+      ) ||
+      /^(?:my|the|all)\s+projects?\s*$/i.test(stripped) ||
+      /^projects?\s*(?:list|please|\?)?\s*$/i.test(stripped)
     ) {
       try {
         const projectMems = this.memory.getProject();
@@ -2203,10 +2905,53 @@ export class DefaultFluxRuntime implements FluxRuntime {
           seen.add(m.projectName);
           return true;
         });
-        const lines = unique.map((m) => `  • ${m.projectName} — ${m.description.slice(0, 60)}`);
+        const lines = unique.map(
+          (m) => `  • ${m.projectName} — ${m.description.slice(0, 60)}`,
+        );
         return `Your projects:\n${lines.join("\n")}`;
       } catch {
         return "No projects stored yet. Tell me about a project and I'll remember it.";
+      }
+    }
+
+    // ── REMEMBER project ──
+    // The message above promised "tell me about a project and I'll remember
+    // it", but storeProject() had no caller anywhere — so getProject() was
+    // always empty, /projects only showed a hardcoded entry, and no reply
+    // could ever recall a project the user had mentioned.
+    const rememberMatch =
+      input.match(
+        /(?:add|create|new|remember|note|save|log)\s+(?:a\s+)?(?:new\s+)?project\s+(?:(?:called|named|is)\s+|[:-]\s+)?(.+)/i,
+      ) ??
+      input.match(
+        /(?:my\s+)?project\s+(?:is\s+)?(?:called\s+|named\s+|[:-]\s+)(.+)/i,
+      );
+    if (rememberMatch?.[1]) {
+      const raw = rememberMatch[1].replace(/[.!?]+$/, "").trim();
+      const [head, ...detailParts] = raw.split(/\s+[-—:]\s+|\s{2,}/);
+      const projectName = (head ?? raw).trim();
+      const description = detailParts.join(" — ").trim() || raw;
+      if (projectName.length >= 2) {
+        if (this.memory.getProject({ projectName }).length > 0) {
+          return `Project "${projectName}" is already in my memory.`;
+        }
+        this.memory.storeProject({
+          type: "project",
+          category: "overview",
+          projectName,
+          component: "project",
+          description,
+          filePath: null,
+          version: null,
+          verified: true,
+          content: `${projectName}: ${description}`,
+          strength: 0.9,
+          confidence: 0.95,
+          source: "user_request",
+          tags: ["project"],
+          relatedIds: [],
+        });
+        return `Remembered project "${projectName}" — I'll bring it up when you ask about your projects.`;
       }
     }
 
@@ -2226,300 +2971,345 @@ export class DefaultFluxRuntime implements FluxRuntime {
       // writing here would duplicate every message.
 
       // Step 2: Record in history
-      this.history.push({ role: "user", content: input, timestamp: Date.now() });
+      this.history.push({
+        role: "user",
+        content: input,
+        timestamp: Date.now(),
+      });
 
       // Step 2b: Handle goal/project intents directly (no LLM needed)
       const goalResponse = this.handleGoalIntent(input);
       if (goalResponse !== null) {
-        this.history.push({ role: "assistant", content: goalResponse, timestamp: Date.now() });
-        this.workingMemory.add({ type: "observation", content: `User: ${input}`, weight: 0.7, source: "user" });
-        this.workingMemory.add({ type: "observation", content: `Assistant: ${goalResponse}`, weight: 0.6, source: "assistant" });
+        this.history.push({
+          role: "assistant",
+          content: goalResponse,
+          timestamp: Date.now(),
+        });
+        this.workingMemory.add({
+          type: "observation",
+          content: `User: ${input}`,
+          weight: 0.7,
+          source: "user",
+        });
+        this.workingMemory.add({
+          type: "observation",
+          content: `Assistant: ${goalResponse}`,
+          weight: 0.6,
+          source: "assistant",
+        });
         this.userRequestActive = false;
-        return { text: goalResponse, confidence: 1.0, toolsUsed: ["goal-manager"], duration: Date.now() - start, metadata: { totalInteractions: this.totalInteractions, goalHandled: true } };
+        return {
+          text: goalResponse,
+          confidence: 1.0,
+          toolsUsed: ["goal-manager"],
+          duration: Date.now() - start,
+          metadata: {
+            totalInteractions: this.totalInteractions,
+            goalHandled: true,
+          },
+        };
       }
 
-    // Step 4: Process through service orchestrator (intent classification + routing)
-    const getSystemContext = async () => {
-      // Use cached sensor data during chat — running all sensors blocks the
-      // response by 2-4s (battery=3.8s, git=4.2s, docker=3.8s in parallel).
-      // The tick loop already keeps the cache fresh every 15-30s.
-      const sensorSnapshots = await this.collectSensorSnapshots(true);
+      // Step 4: Process through service orchestrator (intent classification + routing)
+      const getSystemContext = async () => {
+        // Use cached sensor data during chat — running all sensors blocks the
+        // response by 2-4s (battery=3.8s, git=4.2s, docker=3.8s in parallel).
+        // The tick loop already keeps the cache fresh every 15-30s.
+        const sensorSnapshots = await this.collectSensorSnapshots(true);
 
-      const batterySnap = sensorSnapshots.battery as
-        | { level?: number; isCharging?: boolean; timeToEmpty?: number | null; timeToFull?: number | null; status?: string }
-        | undefined;
-      const healthSnap = sensorSnapshots["system-health"] as
-        | { cpuUsagePercent?: number; memoryUsagePercent?: number; diskUsagePercent?: number; networkOnline?: boolean }
-        | undefined;
-      const recentActivity: string[] = [];
-      for (const event of this.recentSensorEvents.slice(0, 5)) {
-        recentActivity.push(`[${event.sensorId}] ${event.type}`);
-      }
-      for (const thought of this.recentThoughts.slice(-3)) {
-        recentActivity.push(`Thought: ${thought.content.slice(0, 80)}`);
-      }
+        const batterySnap = sensorSnapshots.battery as
+          | {
+              level?: number;
+              isCharging?: boolean;
+              timeToEmpty?: number | null;
+              timeToFull?: number | null;
+              status?: string;
+            }
+          | undefined;
+        const healthSnap = sensorSnapshots["system-health"] as
+          | {
+              cpuUsagePercent?: number;
+              memoryUsagePercent?: number;
+              diskUsagePercent?: number;
+              networkOnline?: boolean;
+            }
+          | undefined;
+        const recentActivity: string[] = [];
+        for (const event of this.recentSensorEvents.slice(0, 5)) {
+          recentActivity.push(`[${event.sensorId}] ${event.type}`);
+        }
+        for (const thought of this.recentThoughts.slice(-3)) {
+          recentActivity.push(`Thought: ${thought.content.slice(0, 80)}`);
+        }
 
-      const goals = this.goalManager
-        .getAll()
-        .filter((g) => g.status === "active" || g.status === "in_progress")
-        .map((g) => ({
-          name: g.title,
-          progress: g.progress,
-          status: g.status as string,
-        }));
+        const goals = this.collectGoalsForContext();
 
-      // Window tracking context
-      const windowState = this.windowTracker.getState();
-      const codingState = this.codingSession.tick();
-      const browserCtx = this.browserContext.getLastContext();
+        // Window tracking context
+        const windowState = this.windowTracker.getState();
+        const codingState = this.codingSession.tick();
+        const browserCtx = this.browserContext.getLastContext();
 
-      const sysResult: Record<string, unknown> = {
-        battery: batterySnap
-          ? {
-              level: batterySnap.level ?? 0,
-              charging: batterySnap.isCharging ?? false,
-              ...(batterySnap.timeToEmpty != null
-                ? { timeRemaining: batterySnap.timeToEmpty }
-                : batterySnap.timeToFull != null
-                  ? { timeRemaining: batterySnap.timeToFull }
-                  : {}),
+        const sysResult: Record<string, unknown> = {
+          battery: batterySnap
+            ? {
+                level: batterySnap.level ?? 0,
+                charging: batterySnap.isCharging ?? false,
+                ...(batterySnap.timeToEmpty != null
+                  ? { timeRemaining: batterySnap.timeToEmpty }
+                  : batterySnap.timeToFull != null
+                    ? { timeRemaining: batterySnap.timeToFull }
+                    : {}),
+              }
+            : null,
+          systemHealth: healthSnap
+            ? {
+                cpu: healthSnap.cpuUsagePercent ?? 0,
+                memory: healthSnap.memoryUsagePercent ?? 0,
+                disk: healthSnap.diskUsagePercent ?? 0,
+                network: healthSnap.networkOnline ?? true,
+              }
+            : null,
+          activeWindow: windowState.current
+            ? {
+                app: windowState.current.className,
+                title: windowState.current.title,
+                isCoding: windowState.isCoding,
+                isBrowsing: windowState.isBrowsing,
+                isTerminal: windowState.isTerminal,
+                focusTimeMs: windowState.focusTimeMs,
+              }
+            : null,
+          browserContext: browserCtx
+            ? {
+                site: browserCtx.site,
+                isGitHub: browserCtx.isGitHub,
+                isStackOverflow: browserCtx.isStackOverflow,
+                isDocs: browserCtx.isDocs,
+                isSearchEngine: browserCtx.isSearchEngine,
+                isAIChat: browserCtx.isAIChat,
+              }
+            : null,
+          codingSession: codingState.currentSession
+            ? {
+                durationMs: codingState.currentSession.durationMs,
+                filesChanged: codingState.currentSession.filesChanged,
+                languages: codingState.currentSession.languages,
+                projects: codingState.currentSession.projects,
+                shouldSuggestBreak: codingState.shouldSuggestBreak,
+              }
+            : null,
+          screenContext: (() => {
+            try {
+              return getScreenContext();
+            } catch {
+              return null;
             }
-          : null,
-        systemHealth: healthSnap
-          ? {
-              cpu: healthSnap.cpuUsagePercent ?? 0,
-              memory: healthSnap.memoryUsagePercent ?? 0,
-              disk: healthSnap.diskUsagePercent ?? 0,
-              network: healthSnap.networkOnline ?? true,
-            }
-          : null,
-        activeWindow: windowState.current
-          ? {
-              app: windowState.current.className,
-              title: windowState.current.title,
-              isCoding: windowState.isCoding,
-              isBrowsing: windowState.isBrowsing,
-              isTerminal: windowState.isTerminal,
-              focusTimeMs: windowState.focusTimeMs,
-            }
-          : null,
-        browserContext: browserCtx
-          ? {
-              site: browserCtx.site,
-              isGitHub: browserCtx.isGitHub,
-              isStackOverflow: browserCtx.isStackOverflow,
-              isDocs: browserCtx.isDocs,
-              isSearchEngine: browserCtx.isSearchEngine,
-              isAIChat: browserCtx.isAIChat,
-            }
-          : null,
-        codingSession: codingState.currentSession
-          ? {
-              durationMs: codingState.currentSession.durationMs,
-              filesChanged: codingState.currentSession.filesChanged,
-              languages: codingState.currentSession.languages,
-              projects: codingState.currentSession.projects,
-              shouldSuggestBreak: codingState.shouldSuggestBreak,
-            }
-          : null,
-        screenContext: (() => {
-          try {
-            return getScreenContext();
-          } catch {
-            return null;
-          }
-        })(),
-        sensors: sensorSnapshots,
-        goals,
-        recentActivity,
-        memoryStats: { totalMemories: this.memory.getStats().totalMemories },
-        currentTime: new Date().toLocaleString(),
-        platform: process.platform,
+          })(),
+          sensors: sensorSnapshots,
+          goals,
+          recentActivity,
+          projects: this.collectProjects(),
+          memoryStats: { totalMemories: this.memory.getStats().totalMemories },
+          currentTime: new Date().toLocaleString(),
+          platform: process.platform,
+        };
+
+        return sysResult as unknown as SystemContext;
       };
 
-      return sysResult as unknown as SystemContext;
-    };
+      // Check LLM cache for identical recent inputs (skip for complex/long queries)
+      const cacheKey = input.trim().toLowerCase();
+      const cached = this.llmCache.get(cacheKey);
+      if (
+        cached &&
+        Date.now() - cached.at < this.LLM_CACHE_TTL_MS &&
+        input.length < 100
+      ) {
+        const duration = Date.now() - start;
+        this.history.push({
+          role: "assistant",
+          content: cached.text,
+          timestamp: Date.now(),
+        });
+        this.userRequestActive = false;
+        return {
+          text: cached.text,
+          confidence: 0.8,
+          toolsUsed: [],
+          duration,
+          metadata: { totalInteractions: this.totalInteractions, cached: true },
+        };
+      }
 
-    // Check LLM cache for identical recent inputs (skip for complex/long queries)
-    const cacheKey = input.trim().toLowerCase();
-    const cached = this.llmCache.get(cacheKey);
-    if (cached && Date.now() - cached.at < this.LLM_CACHE_TTL_MS && input.length < 100) {
+      const result = await this.orchestrator.process(input, {
+        sessionId: this.session.id,
+        memory: this.session.memory,
+        provider: this.llmProvider,
+        reply: () => {},
+        speak: () => {},
+        emit: () => {},
+        getSystemContext,
+        cognitiveContext: this.buildCognitiveContext(),
+        multiAgent: this.multiAgent,
+      });
+
+      const responseText = result.text;
       const duration = Date.now() - start;
-      this.history.push({ role: "assistant", content: cached.text, timestamp: Date.now() });
-      this.userRequestActive = false;
-      return {
-        text: cached.text,
-        confidence: 0.8,
-        toolsUsed: [],
-        duration,
-        metadata: { totalInteractions: this.totalInteractions, cached: true },
-      };
-    }
 
-    const result = await this.orchestrator.process(input, {
-      sessionId: this.session.id,
-      memory: this.session.memory,
-      provider: this.llmProvider,
-      reply: () => {},
-      speak: () => {},
-      emit: () => {},
-      getSystemContext,
-      cognitiveContext: this.buildCognitiveContext(),
-      multiAgent: this.multiAgent,
-    });
-
-    const responseText = result.text;
-    const duration = Date.now() - start;
-
-    // Store in LLM cache for identical future queries
-    if (responseText.length > 0 && input.length < 100) {
-      this.llmCache.set(cacheKey, { text: responseText, at: Date.now() });
-      // Evict old entries
-      if (this.llmCache.size > 100) {
-        const now = Date.now();
-        for (const [key, val] of this.llmCache) {
-          if (now - val.at > this.LLM_CACHE_TTL_MS) this.llmCache.delete(key);
+      // Store in LLM cache for identical future queries
+      if (responseText.length > 0 && input.length < 100) {
+        this.llmCache.set(cacheKey, { text: responseText, at: Date.now() });
+        // Evict old entries
+        if (this.llmCache.size > 100) {
+          const now = Date.now();
+          for (const [key, val] of this.llmCache) {
+            if (now - val.at > this.LLM_CACHE_TTL_MS) this.llmCache.delete(key);
+          }
         }
       }
-    }
 
-    // Step 5: Record assistant response in memory — the routed service
-    // (chat, search, files, etc.) already wrote it, so skip the duplicate.
+      // Step 5: Record assistant response in memory — the routed service
+      // (chat, search, files, etc.) already wrote it, so skip the duplicate.
 
-    // Step 6: Record in history
-    this.history.push({
-      role: "assistant",
-      content: responseText,
-      timestamp: Date.now(),
-    });
-
-    // Step 7: Update working memory
-    this.workingMemory.add({
-      type: "observation",
-      content: `User: ${input}`,
-      weight: 0.7,
-      source: "user",
-    });
-
-    this.workingMemory.add({
-      type: "observation",
-      content: `Assistant: ${responseText}`,
-      weight: 0.6,
-      source: "assistant",
-    });
-
-    // Step 7b: Feed to cognitive system AFTER the user response is produced.
-    // The cognitive cycle may trigger a local LLM thought-generation call
-    // (~30-40s on qwen3), and Ollama serves requests serially. Deferring keeps
-    // the user's chat response from queuing behind background reasoning.
-    if (!process.env.FLUX_DISABLE_COGNITIVE) this.cognitive.message(input);
-
-    // Step 8: Record experience for self-evolution
-    this.experienceDb.record({
-      situation: input.slice(0, 200),
-      decision: "service_routing",
-      outcome: responseText.length > 0 ? "success" : "failure",
-      confidence: 0.8,
-      actualResult: { responseLength: responseText.length },
-      userFeedback: null,
-      successScore: responseText.length > 0 ? 0.8 : 0.2,
-      recommendation: "",
-      strategyUsed: null,
-      duration,
-      cost: 0,
-      tags: ["chat", "runtime"],
-      context: { inputLength: input.length },
-    });
-
-    // Step 9: Record habit
-    this.habits.observe(
-      "communication",
-      `User message: ${input.slice(0, 50)}`,
-      input.slice(0, 30),
-    );
-
-    // Step 10: Track confidence
-    this.confidenceCalibration.record(
-      "chat_response",
-      0.8,
-      responseText.length > 0,
-    );
-
-    // Step 11: Generate a thought about this interaction
-    this.thoughtGraph.addNode({
-      type: "observation_interpretation",
-      content: `User said: ${input.slice(0, 100)}`,
-      reasoning: "Direct user message",
-      confidence: {
-        value: 1.0,
-        reason: "Direct observation",
+      // Step 6: Record in history
+      this.history.push({
+        role: "assistant",
+        content: responseText,
         timestamp: Date.now(),
-      },
-      evidence: [],
-      counterarguments: [],
-      relatedThoughtIds: [],
-      observationIds: [],
-      goalId: null,
-      expiresAt: Date.now() + 86400000, // 24 hours
-      metadata: { role: "user" },
-    });
+      });
 
-    // Step 12: Store episodic memory of this interaction
-    this.memory.storeEpisodic({
-      type: "episodic",
-      category: "interaction",
-      event: `User asked: ${input.slice(0, 150)}`,
-      context: `Assistant replied: ${responseText.slice(0, 200)}`,
-      participants: ["user", "assistant"],
-      location: null,
-      duration,
-      outcome: responseText.length > 0 ? "responded" : "no response",
-      emotionalValence: responseText.length > 0 ? 0.5 : -0.2,
-      content: `Q: ${input.slice(0, 200)}\nA: ${responseText.slice(0, 300)}`,
-      strength: 0.8,
-      confidence: 0.9,
-      source: "chat",
-      tags: ["chat", "conversation"],
-      relatedIds: [],
-      relatedEpisodeIds: [],
-    });
+      // Step 7: Update working memory
+      this.workingMemory.add({
+        type: "observation",
+        content: `User: ${input}`,
+        weight: 0.7,
+        source: "user",
+      });
 
-    // Step 13: Session summarisation — generate a summary every 5 user messages.
-    // Fire-and-forget: don't await the LLM call, it would block the user's
-    // response by 2-4s while the summary is generated in the background.
-    this.userMessageCount++;
-    if (this.userMessageCount % 5 === 0) {
-      void (async () => {
-        try {
-          const recentHistory = this.history.slice(-10);
-          const transcript = recentHistory
-            .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 200)}`)
-            .join("\n");
+      this.workingMemory.add({
+        type: "observation",
+        content: `Assistant: ${responseText}`,
+        weight: 0.6,
+        source: "assistant",
+      });
 
-          let summaryText: string;
-          if (this.llmProvider) {
-            const llmResult = await this.llmProvider.complete({
-              model: "default",
-              prompt: `Summarise this conversation in 2-3 sentences, focusing on what was accomplished and any open items. Be concise and natural.\n\n${transcript}`,
-              temperature: 0.3,
-              task: "background",
+      // Step 7b: Feed to cognitive system AFTER the user response is produced.
+      // The cognitive cycle may trigger a local LLM thought-generation call
+      // (~30-40s on qwen3), and Ollama serves requests serially. Deferring keeps
+      // the user's chat response from queuing behind background reasoning.
+      if (!process.env.FLUX_DISABLE_COGNITIVE) this.cognitive.message(input);
+
+      // Step 8: Record experience for self-evolution
+      this.experienceDb.record({
+        situation: input.slice(0, 200),
+        decision: "service_routing",
+        outcome: responseText.length > 0 ? "success" : "failure",
+        confidence: 0.8,
+        actualResult: { responseLength: responseText.length },
+        userFeedback: null,
+        successScore: responseText.length > 0 ? 0.8 : 0.2,
+        recommendation: "",
+        strategyUsed: null,
+        duration,
+        cost: 0,
+        tags: ["chat", "runtime"],
+        context: { inputLength: input.length },
+      });
+
+      // Step 9: Record habit
+      this.habits.observe(
+        "communication",
+        `User message: ${input.slice(0, 50)}`,
+        input.slice(0, 30),
+      );
+
+      // Step 10: Track confidence
+      this.confidenceCalibration.record(
+        "chat_response",
+        0.8,
+        responseText.length > 0,
+      );
+
+      // Step 11: Generate a thought about this interaction
+      this.thoughtGraph.addNode({
+        type: "observation_interpretation",
+        content: `User said: ${input.slice(0, 100)}`,
+        reasoning: "Direct user message",
+        confidence: {
+          value: 1.0,
+          reason: "Direct observation",
+          timestamp: Date.now(),
+        },
+        evidence: [],
+        counterarguments: [],
+        relatedThoughtIds: [],
+        observationIds: [],
+        goalId: null,
+        expiresAt: Date.now() + 86400000, // 24 hours
+        metadata: { role: "user" },
+      });
+
+      // Step 12: Store episodic memory of this interaction
+      this.memory.storeEpisodic({
+        type: "episodic",
+        category: "interaction",
+        event: `User asked: ${input.slice(0, 150)}`,
+        context: `Assistant replied: ${responseText.slice(0, 200)}`,
+        participants: ["user", "assistant"],
+        location: null,
+        duration,
+        outcome: responseText.length > 0 ? "responded" : "no response",
+        emotionalValence: responseText.length > 0 ? 0.5 : -0.2,
+        content: `Q: ${input.slice(0, 200)}\nA: ${responseText.slice(0, 300)}`,
+        strength: 0.8,
+        confidence: 0.9,
+        source: "chat",
+        tags: ["chat", "conversation"],
+        relatedIds: [],
+        relatedEpisodeIds: [],
+      });
+
+      // Step 13: Session summarisation — generate a summary every 5 user messages.
+      // Fire-and-forget: don't await the LLM call, it would block the user's
+      // response by 2-4s while the summary is generated in the background.
+      this.userMessageCount++;
+      if (this.userMessageCount % 5 === 0) {
+        void (async () => {
+          try {
+            const recentHistory = this.history.slice(-10);
+            const transcript = recentHistory
+              .map(
+                (m) =>
+                  `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 200)}`,
+              )
+              .join("\n");
+
+            let summaryText: string;
+            if (this.llmProvider) {
+              const llmResult = await this.llmProvider.complete({
+                model: "default",
+                prompt: `Summarise this conversation in 2-3 sentences, focusing on what was accomplished and any open items. Be concise and natural.\n\n${transcript}`,
+                temperature: 0.3,
+                task: "background",
+              });
+              summaryText = llmResult.text.trim();
+            } else {
+              const userMsgs = recentHistory
+                .filter((m) => m.role === "user")
+                .slice(-2);
+              summaryText = `Conversation covered: ${userMsgs.map((m) => m.content.slice(0, 80)).join("; ")}`;
+            }
+
+            this.sessionSummaries.add({
+              summary: summaryText,
+              conversationId: `conv_${Date.now()}`,
+              messageCount: this.userMessageCount,
             });
-            summaryText = llmResult.text.trim();
-          } else {
-            const userMsgs = recentHistory.filter((m) => m.role === "user").slice(-2);
-            summaryText = `Conversation covered: ${userMsgs.map((m) => m.content.slice(0, 80)).join("; ")}`;
+          } catch {
+            // Best effort — don't break the interaction
           }
-
-          this.sessionSummaries.add({
-            summary: summaryText,
-            conversationId: `conv_${Date.now()}`,
-            messageCount: this.userMessageCount,
-          });
-        } catch {
-          // Best effort — don't break the interaction
-        }
-      })();
-    }
+        })();
+      }
 
       return {
         text: responseText,
@@ -2553,14 +3343,32 @@ export class DefaultFluxRuntime implements FluxRuntime {
 
     try {
       // Step 1: Record in history
-      this.history.push({ role: "user", content: input, timestamp: Date.now() });
+      this.history.push({
+        role: "user",
+        content: input,
+        timestamp: Date.now(),
+      });
 
       // Step 1b: Handle goal/project intents directly (no LLM needed)
       const goalResponse = this.handleGoalIntent(input);
       if (goalResponse !== null) {
-        this.history.push({ role: "assistant", content: goalResponse, timestamp: Date.now() });
-        this.workingMemory.add({ type: "observation", content: `User: ${input}`, weight: 0.7, source: "user" });
-        this.workingMemory.add({ type: "observation", content: `Assistant: ${goalResponse}`, weight: 0.6, source: "assistant" });
+        this.history.push({
+          role: "assistant",
+          content: goalResponse,
+          timestamp: Date.now(),
+        });
+        this.workingMemory.add({
+          type: "observation",
+          content: `User: ${input}`,
+          weight: 0.7,
+          source: "user",
+        });
+        this.workingMemory.add({
+          type: "observation",
+          content: `Assistant: ${goalResponse}`,
+          weight: 0.6,
+          source: "assistant",
+        });
         callbacks.onDone?.(goalResponse);
         this.userRequestActive = false;
         return;
@@ -2571,7 +3379,13 @@ export class DefaultFluxRuntime implements FluxRuntime {
         const sensorSnapshots = await this.collectSensorSnapshots(true);
 
         const batterySnap = sensorSnapshots.battery as
-          | { level?: number; isCharging?: boolean; timeToEmpty?: number | null; timeToFull?: number | null; status?: string }
+          | {
+              level?: number;
+              isCharging?: boolean;
+              timeToEmpty?: number | null;
+              timeToFull?: number | null;
+              status?: string;
+            }
           | undefined;
         const recentActivity: string[] = [];
         for (const event of this.recentSensorEvents.slice(0, 5)) {
@@ -2580,14 +3394,7 @@ export class DefaultFluxRuntime implements FluxRuntime {
         for (const thought of this.recentThoughts.slice(-3)) {
           recentActivity.push(`Thought: ${thought.content.slice(0, 80)}`);
         }
-        const goals = this.goalManager
-          .getAll()
-          .filter((g) => g.status === "active" || g.status === "in_progress")
-          .map((g) => ({
-            name: g.title,
-            progress: g.progress,
-            status: g.status as string,
-          }));
+        const goals = this.collectGoalsForContext();
 
         const sysResult: Record<string, unknown> = {
           battery: batterySnap
@@ -2604,6 +3411,7 @@ export class DefaultFluxRuntime implements FluxRuntime {
           sensors: sensorSnapshots,
           goals,
           recentActivity,
+          projects: this.collectProjects(),
           memoryStats: { totalMemories: this.memory.getStats().totalMemories },
           currentTime: new Date().toLocaleString(),
           platform: process.platform,
@@ -2743,7 +3551,7 @@ export class DefaultFluxRuntime implements FluxRuntime {
    * running all sensors in parallel. Shared by the chat system-context
    * builder and the streaming snapshot so the SSE tick doesn't re-run every
    * sensor on each 5s interval.
-   * 
+   *
    * @param skipIfCached - If true, skip collection even if cache is stale
    *   (used during chat to avoid blocking on slow sensors)
    */
@@ -2754,7 +3562,7 @@ export class DefaultFluxRuntime implements FluxRuntime {
       : null;
     return {
       activeGoal: goal,
-      recentThoughts: this.recentThoughts.slice(-5).map(t => ({
+      recentThoughts: this.recentThoughts.slice(-5).map((t) => ({
         type: t.type,
         content: t.content,
         confidence: t.confidence,
@@ -2763,7 +3571,9 @@ export class DefaultFluxRuntime implements FluxRuntime {
     };
   }
 
-  private async collectSensorSnapshots(skipIfCached = false): Promise<Record<string, unknown>> {
+  private async collectSensorSnapshots(
+    skipIfCached = false,
+  ): Promise<Record<string, unknown>> {
     const now = Date.now();
     if (now - this.cachedSensorAt < this.SENSOR_CACHE_TTL_MS) {
       return { ...this.cachedSensorSnapshots };
@@ -2881,7 +3691,10 @@ export class DefaultFluxRuntime implements FluxRuntime {
     // waiting 3-8s for sensors to respond during a tick.
     const now = Date.now();
     let sensorSnapshots: Record<string, unknown>;
-    if (now - this.cachedSensorAt < this.SENSOR_CACHE_TTL_MS || Object.keys(this.cachedSensorSnapshots).length > 0) {
+    if (
+      now - this.cachedSensorAt < this.SENSOR_CACHE_TTL_MS ||
+      Object.keys(this.cachedSensorSnapshots).length > 0
+    ) {
       sensorSnapshots = { ...this.cachedSensorSnapshots };
     } else {
       sensorSnapshots = await this.collectSensorSnapshots();

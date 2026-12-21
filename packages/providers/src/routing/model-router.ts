@@ -232,7 +232,16 @@ export class ModelRouter implements Provider {
         failure = error instanceof Error ? error : new Error(String(error));
       }
 
-      if (!failure && (finished !== undefined || emitted)) {
+      // A stream that "finished" with no visible text is a failure, not an
+      // answer: cloud SSE endpoints return 200 with an empty body when
+      // rate-limited. Treat it like an error so the next target is tried
+      // instead of handing the user an empty reply.
+      const emptyFinish =
+        !emitted &&
+        finished !== undefined &&
+        (finished.text ?? "").trim() === "";
+
+      if (!failure && !emptyFinish && (finished !== undefined || emitted)) {
         callbacks.onDone?.(finished ?? { text: "" });
         return;
       }
@@ -250,7 +259,9 @@ export class ModelRouter implements Provider {
       }
 
       errors.push(
-        `${target.provider}/${target.model}: ${errorMessage(failure)}`,
+        `${target.provider}/${target.model}: ${
+          emptyFinish ? "stream returned no text" : errorMessage(failure)
+        }`,
       );
     }
 
@@ -262,10 +273,7 @@ export class ModelRouter implements Provider {
   }
 
   private resolveTargets(request: CompletionRequest): readonly RoutingTarget[] {
-    return this.applyPreference(
-      this.resolveBaseTargets(request),
-      request.task,
-    );
+    return this.applyPreference(this.resolveBaseTargets(request), request.task);
   }
 
   /** Target selection from the task table alone, ignoring user preference. */
@@ -366,7 +374,9 @@ export class ModelRouter implements Provider {
     const localModel = preference.localModel;
     if (localModel != null && localModel !== "") {
       selected = selected.map((target) =>
-        isLocal(target) ? { provider: target.provider, model: localModel } : target,
+        isLocal(target)
+          ? { provider: target.provider, model: localModel }
+          : target,
       );
     }
 

@@ -142,16 +142,44 @@ export class GeminiProvider extends BaseProvider {
     request: CompletionRequest,
   ): Promise<CompletionResponse> {
     const model = normalizeModel(request.model, this.defaultModel);
+    const url = `${this.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+    const post = (payload: GeminiGenerateContentRequest) =>
+      this.http.post<GeminiGenerateContentResponse>(url, payload, {
+        "Content-Type": "application/json",
+      });
+
     const body = this.buildRequest(request);
+    let response = await post(body);
+    let candidate = response.data.candidates?.[0];
+    let text = extractText(candidate?.content?.parts ?? []);
 
-    const response = await this.http.post<GeminiGenerateContentResponse>(
-      `${this.baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(this.apiKey)}`,
-      body,
-      { "Content-Type": "application/json" },
-    );
-
-    const candidate = response.data.candidates?.[0];
-    const text = extractText(candidate?.content?.parts ?? []);
+    // Thinking models spend maxOutputTokens on hidden reasoning before any
+    // visible text, so a tight budget (80 tokens for a factual question) can
+    // come back with no parts (finishReason MAX_TOKENS) — an empty reply for
+    // the user. Retry once with room for the answer itself; if still empty,
+    // log both finish reasons so the cause stays visible.
+    if (text.trim() === "") {
+      const firstReason = candidate?.finishReason ?? "unknown";
+      const retryBody = {
+        ...body,
+        generationConfig: {
+          ...body.generationConfig,
+          maxOutputTokens: Math.max((request.maxTokens ?? 1024) * 4, 1024),
+        },
+      };
+      const retry = await post(retryBody);
+      const retryCandidate = retry.data.candidates?.[0];
+      const retryText = extractText(retryCandidate?.content?.parts ?? []);
+      if (retryText.trim() !== "") {
+        response = retry;
+        candidate = retryCandidate;
+        text = retryText;
+      } else {
+        console.warn(
+          `[gemini] empty reply persisted finish=${firstReason}→${retryCandidate?.finishReason ?? "unknown"}`,
+        );
+      }
+    }
 
     const result: CompletionResponse = { text };
 
@@ -175,6 +203,19 @@ export class GeminiProvider extends BaseProvider {
   ): Promise<void> {
     const model = normalizeModel(request.model, this.defaultModel);
 
+    // Gemini's free tier occasionally accepts a stream and then delivers
+    // nothing for tens of seconds (or forever). Abort instead of hanging the
+    // whole chat: no chunk for 15s, or 20s with zero visible tokens, and the
+    // router moves on to the next target.
+    const controller = new AbortController();
+    const t0 = Date.now();
+    let sawToken = false;
+    let idleTimer = setTimeout(() => controller.abort(), 15000);
+    const bumpIdle = () => {
+      clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => controller.abort(), 15000);
+    };
+
     try {
       const response = await fetch(
         `${this.baseUrl}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(this.apiKey)}`,
@@ -182,6 +223,7 @@ export class GeminiProvider extends BaseProvider {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(this.buildRequest(request)),
+          signal: controller.signal,
         },
       );
 
@@ -202,8 +244,10 @@ export class GeminiProvider extends BaseProvider {
       let finishReason: string | undefined;
 
       while (true) {
+        if (!sawToken && Date.now() - t0 > 20000) controller.abort();
         const { done, value } = await reader.read();
         if (done) break;
+        bumpIdle();
 
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
@@ -220,6 +264,7 @@ export class GeminiProvider extends BaseProvider {
             const candidate = parsed.candidates?.[0];
             const text = extractText(candidate?.content?.parts ?? []);
             if (text.length > 0) {
+              sawToken = true;
               fullText += text;
               callbacks.onToken?.(text);
             }
@@ -245,9 +290,17 @@ export class GeminiProvider extends BaseProvider {
         ...(finishReason !== undefined && { finishReason }),
       });
     } catch (error) {
+      clearTimeout(idleTimer);
+      const err = error instanceof Error ? error : new Error(String(error));
       callbacks.onError?.(
-        error instanceof Error ? error : new Error(String(error)),
+        err.name === "AbortError"
+          ? new Error(
+              `Gemini stream timed out after ${Math.round((Date.now() - t0) / 1000)}s (no data)`,
+            )
+          : err,
       );
+    } finally {
+      clearTimeout(idleTimer);
     }
   }
 

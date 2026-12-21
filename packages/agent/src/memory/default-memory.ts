@@ -30,6 +30,13 @@ export class DefaultMemory implements Memory {
   }
 
   public async add(role: string, content: string): Promise<void> {
+    // Never store empty turns — a failed LLM call leaves an empty assistant
+    // reply that poisons history (the model then answers an older message
+    // instead of the current one) — nor exact consecutive duplicates, which
+    // retries produce by re-sending the same input.
+    if (content.trim().length === 0) return;
+    const last = this.messages[this.messages.length - 1];
+    if (last?.role === role && last.content === content) return;
     this.messages.push({ role, content });
     // Trim to max
     if (this.messages.length > MAX_MESSAGES) {
@@ -66,7 +73,13 @@ export class DefaultMemory implements Memory {
         const raw = readFileSync(MEMORY_FILE, "utf-8");
         const data = JSON.parse(raw) as { messages?: Message[] };
         if (Array.isArray(data.messages)) {
-          this.messages = data.messages.slice(-MAX_MESSAGES);
+          // Drop turns persisted by older builds (empty replies, duplicates).
+          this.messages = data.messages
+            .filter(
+              (m) =>
+                typeof m.content === "string" && m.content.trim().length > 0,
+            )
+            .slice(-MAX_MESSAGES);
         }
       }
     } catch {

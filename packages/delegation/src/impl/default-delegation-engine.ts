@@ -1,4 +1,9 @@
-import type { Task, DelegationDecision, TaskPriority, RetryStrategy } from "@ai-agent/exec-types";
+import type {
+  DelegationDecision,
+  RetryStrategy,
+  Task,
+  TaskPriority,
+} from "@ai-agent/exec-types";
 
 export interface DelegationEngine {
   delegate(task: Task): DelegationDecision;
@@ -48,10 +53,14 @@ export class DefaultDelegationEngine implements DelegationEngine {
     const agentId = this.getAgent(task.id) ?? "default";
     const decision: DelegationDecision = {
       agentId,
-      model: task.constraints.modelPreference ?? "qwen3:4b",
+      model: task.constraints.modelPreference ?? "qwen2.5:3b",
       priority: task.priority,
       timeoutMs: task.constraints.timeoutMs || this.config.defaultTimeoutMs,
-      retryStrategy: { ...DEFAULT_RETRY, maxRetries: task.constraints.maxRetries || this.config.defaultMaxRetries },
+      retryStrategy: {
+        ...DEFAULT_RETRY,
+        maxRetries:
+          task.constraints.maxRetries || this.config.defaultMaxRetries,
+      },
       costEstimate: 0.01,
       latencyEstimate: 5000,
       reasoning: `Delegated to ${agentId} based on capability match`,

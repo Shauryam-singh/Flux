@@ -1,6 +1,7 @@
 import { BaseProvider } from "../../base/base-provider.js";
 import type { ProviderCapabilities } from "../../capabilities/provider-capabilities.js";
 import type { HttpClient } from "../../http/http-client.js";
+import type { HttpResponse } from "../../http/http-response.js";
 import { DEFAULT_PROVIDER_METADATA } from "../../metadata/default-provider-metadata.js";
 import type { ProviderModel } from "../../models/provider-model.js";
 import type { CompletionRequest } from "../../types/completion-request.js";
@@ -137,29 +138,91 @@ export class GroqProvider extends BaseProvider {
   public async complete(
     request: CompletionRequest,
   ): Promise<CompletionResponse> {
-    const body: GroqChatRequest = {
+    const url = `${this.baseUrl}/chat/completions`;
+    const headers = {
+      Authorization: `Bearer ${this.apiKey}`,
+      "Content-Type": "application/json",
+    };
+    const buildBody = (
+      maxTokens?: number,
+      plainTextOnly = false,
+    ): GroqChatRequest => ({
       model: normalizeModel(request.model, this.defaultModel),
-      messages: buildMessages(request),
+      messages: plainTextOnly
+        ? withPlainTextInstruction(buildMessages(request))
+        : buildMessages(request),
       stream: false,
       ...(request.temperature !== undefined && {
         temperature: request.temperature,
       }),
-      ...(request.maxTokens !== undefined && {
-        max_tokens: request.maxTokens,
-      }),
+      ...(maxTokens !== undefined && { max_tokens: maxTokens }),
+    });
+    const logFailure = (error: unknown): void => {
+      const err = error as {
+        response?: { status?: number; data?: unknown };
+      };
+      const payload = JSON.stringify(buildBody(request.maxTokens));
+      console.warn(
+        `[groq] request failed status=${err.response?.status ?? "?"} promptChars=${payload.length} resp=${JSON.stringify(err.response?.data)?.slice(0, 400)}`,
+      );
     };
 
-    const response = await this.http.post<GroqChatResponse>(
-      `${this.baseUrl}/chat/completions`,
-      body,
-      {
-        Authorization: `Bearer ${this.apiKey}`,
-        "Content-Type": "application/json",
-      },
-    );
+    let response: HttpResponse<GroqChatResponse>;
+    try {
+      response = await this.http.post<GroqChatResponse>(
+        url,
+        buildBody(request.maxTokens),
+        headers,
+      );
+    } catch (error) {
+      // gpt-oss models answer "respond with a JSON tool call" prompts through
+      // their native tool channel, which Groq rejects when no tools were
+      // offered (400 tool_use_failed). Retry once with a plain-text
+      // instruction appended to the final user message.
+      if (isToolUseFailure(error)) {
+        try {
+          response = await this.http.post<GroqChatResponse>(
+            url,
+            buildBody(request.maxTokens, true),
+            headers,
+          );
+        } catch (retryError) {
+          logFailure(retryError);
+          throw retryError;
+        }
+      } else {
+        logFailure(error);
+        throw error;
+      }
+    }
+    let choice = response.data.choices?.[0];
+    let text = choice?.message?.content ?? "";
 
-    const choice = response.data.choices?.[0];
-    const text = choice?.message?.content ?? "";
+    // Empty visible text reaches the user as an empty reply: reasoning models
+    // spend max_tokens on hidden reasoning (finish_reason "length"), tool
+    // channel answers come back with no content (finish_reason "tool_calls"),
+    // and gpt-oss sometimes just stops with nothing. Retry once with room
+    // for the answer plus a plain-text instruction; if that is still empty,
+    // log both finish reasons so the cause stays visible.
+    if (text.trim() === "" && request.maxTokens !== undefined) {
+      const firstReason = choice?.finish_reason ?? "unknown";
+      const retry = await this.http.post<GroqChatResponse>(
+        url,
+        buildBody(Math.max(request.maxTokens * 4, 1024), true),
+        headers,
+      );
+      const retryChoice = retry.data.choices?.[0];
+      const retryText = retryChoice?.message?.content ?? "";
+      if (retryText.trim() !== "") {
+        response = retry;
+        choice = retryChoice;
+        text = retryText;
+      } else {
+        console.warn(
+          `[groq] empty reply persisted finish=${firstReason}→${retryChoice?.finish_reason ?? "unknown"}`,
+        );
+      }
+    }
 
     const result: CompletionResponse = { text };
 
@@ -292,4 +355,31 @@ function buildMessages(request: CompletionRequest): GroqChatMessage[] {
   }
 
   return [{ role: "user", content: request.prompt }];
+}
+
+/** Append a no-tools instruction to the final user message. */
+function withPlainTextInstruction(
+  messages: readonly GroqChatMessage[],
+): GroqChatMessage[] {
+  const out = [...messages];
+  for (let i = out.length - 1; i >= 0; i -= 1) {
+    const message = out[i];
+    if (message?.role === "user") {
+      out[i] = {
+        role: "user",
+        content: `${message.content}\n\nIMPORTANT: Respond with plain text only. Do not call tools or emit function calls.`,
+      };
+      break;
+    }
+  }
+  return out;
+}
+
+function isToolUseFailure(error: unknown): boolean {
+  const data = (
+    error as {
+      response?: { data?: { error?: { code?: string } } };
+    }
+  )?.response?.data;
+  return data?.error?.code === "tool_use_failed";
 }

@@ -1,9 +1,14 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { createRemindersService } from "../impl/reminders-service.js";
-import type { ServiceContext } from "@ai-agent/services-core";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import type { ServiceContext } from "@ai-agent/services-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createRemindersService } from "../impl/reminders-service.js";
+
+// The service shells out to notify-send when a timed reminder fires
+vi.mock("node:child_process", () => ({
+  execSync: vi.fn(),
+}));
 
 // We need to mock the fs module to avoid writing to the real filesystem
 vi.mock("node:fs", () => {
@@ -55,6 +60,44 @@ describe("reminders service", () => {
     expect(ctx.memory.add).toHaveBeenCalledWith("user", "add buy groceries");
   });
 
+  it("should not set a fire time for untimed reminders", async () => {
+    const result = await service.execute("add buy groceries", ctx);
+    expect(result.text).not.toContain("fires at");
+  });
+
+  it("fires timed reminders at their due time", async () => {
+    vi.useFakeTimers();
+    try {
+      // Working in-memory disk — the shared mock returns "" on read, which
+      // would break the fire-time reload
+      let disk = "";
+      vi.mocked(fs.readFileSync).mockImplementation(() => disk);
+      vi.mocked(fs.writeFileSync).mockImplementation((_p, data) => {
+        disk = String(data);
+      });
+
+      const result = await service.execute(
+        "remind me to stretch in 1 minute",
+        ctx,
+      );
+      expect(result.text).toContain("stretch");
+      expect(result.text).toContain("fires at");
+
+      vi.advanceTimersByTime(60_000);
+      const { execSync } = await import("node:child_process");
+      expect(execSync).toHaveBeenCalledWith(
+        expect.stringContaining("stretch"),
+        expect.anything(),
+      );
+
+      // Fired reminders complete themselves and leave the active list
+      const list = await service.execute("list my reminders", ctx);
+      expect(list.text).not.toContain("stretch");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("should list reminders", async () => {
     // First add a reminder so there's something to list
     await service.execute("add buy milk", ctx);
@@ -64,9 +107,7 @@ describe("reminders service", () => {
     // Set up the mock to return the previously written data
     const writeCall = vi.mocked(fs.writeFileSync).mock.calls[0];
     if (writeCall) {
-      vi.mocked(fs.readFileSync).mockReturnValue(
-        writeCall[1] as string,
-      );
+      vi.mocked(fs.readFileSync).mockReturnValue(writeCall[1] as string);
     }
 
     const result = await service.execute("list my reminders", ctx);
@@ -80,9 +121,7 @@ describe("reminders service", () => {
     // Grab the written data to feed back to readFileSync
     const writeCall = vi.mocked(fs.writeFileSync).mock.calls[0];
     if (writeCall) {
-      vi.mocked(fs.readFileSync).mockReturnValue(
-        writeCall[1] as string,
-      );
+      vi.mocked(fs.readFileSync).mockReturnValue(writeCall[1] as string);
     }
 
     const result = await service.execute("complete clean the house", ctx);

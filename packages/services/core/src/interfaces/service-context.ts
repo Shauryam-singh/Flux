@@ -32,6 +32,8 @@ export interface SystemContext {
   battery: { level: number; charging: boolean; timeRemaining?: number } | null;
   sensors: Record<string, unknown>;
   goals: Array<{ name: string; progress: number; status: string }>;
+  /** Stored project memories, so a reply can recall what the user works on. */
+  projects?: Array<{ name: string; description?: string }>;
   recentActivity: string[];
   memoryStats: { totalMemories: number } | null;
   currentTime: string;

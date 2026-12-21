@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const isWin32 = process.platform === "win32";
 
@@ -12,27 +12,38 @@ vi.mock("node:child_process", () => ({
       cb = args[1] as (err: Error | null, stdout: string) => void;
     }
     let stdout = "";
-    
+
     if (isWin32) {
       // Windows/PowerShell mock responses
-      if (cmd.includes("powershell") && cmd.includes("Get-CimInstance Win32_OperatingSystem")) stdout = "Windows 11\n";
+      if (
+        cmd.includes("powershell") &&
+        cmd.includes("Get-CimInstance Win32_OperatingSystem")
+      )
+        stdout = "Windows 11\n";
       else if (cmd.includes("$env:COMPUTERNAME")) stdout = "TEST-PC\n";
-      else if (cmd.includes("Get-CimInstance Win32_Processor")) stdout = "Intel Core i7\n";
+      else if (cmd.includes("Get-CimInstance Win32_Processor"))
+        stdout = "Intel Core i7\n";
       else if (cmd.includes("Get-NetAdapter")) stdout = "Up\nHomeWiFi\n";
-      else if (cmd.includes("netsh wlan show interfaces")) stdout = "SSID : HomeWiFi\nSignal : 85%\n";
-      else if (cmd.includes("Get-PnpDevice -Class Bluetooth")) stdout = "OK\nTestBT\n";
+      else if (cmd.includes("netsh wlan show interfaces"))
+        stdout = "SSID : HomeWiFi\nSignal : 85%\n";
+      else if (cmd.includes("Get-PnpDevice -Class Bluetooth"))
+        stdout = "OK\nTestBT\n";
       else if (cmd.includes("Get-Clipboard")) stdout = "clipboard content\n";
       else if (cmd.includes("Get-Process")) stdout = "firefox\nchrome\n";
-      else if (cmd.includes("Get-CimInstance Win32_Battery")) stdout = "85%\n2\n";
+      else if (cmd.includes("Get-CimInstance Win32_Battery"))
+        stdout = "85%\n2\n";
       else if (cmd.includes("Get-AudioDevice")) stdout = "50\n";
       else if (cmd.includes("Start-Process")) stdout = "";
       else if (cmd.includes("Stop-Process")) stdout = "";
       else if (cmd.includes("SendKeys")) stdout = "";
-      else if (cmd.includes("netsh wlan show networks")) stdout = "SSID 1 : HomeWiFi\nSignal : 85%\n";
+      else if (cmd.includes("netsh wlan show networks"))
+        stdout = "SSID 1 : HomeWiFi\nSignal : 85%\n";
       else if (cmd.includes("Get-NetIPAddress")) stdout = "192.168.1.100\n";
       else if (cmd.includes("Get-DnsClientServerAddress")) stdout = "8.8.8.8\n";
-      else if (cmd.includes("Get-NetAdapter | Select")) stdout = "Wi-Fi Up 1Gbps\n";
-      else if (cmd.includes("Get-CimInstance Win32_ComputerSystem")) stdout = "16\n";
+      else if (cmd.includes("Get-NetAdapter | Select"))
+        stdout = "Wi-Fi Up 1Gbps\n";
+      else if (cmd.includes("Get-CimInstance Win32_ComputerSystem"))
+        stdout = "16\n";
       else if (cmd.includes("WmiMonitorBrightness")) stdout = "70\n";
       else if (cmd.includes("curl")) stdout = "203.0.113.42\n";
     } else {
@@ -43,7 +54,8 @@ vi.mock("node:child_process", () => ({
       else if (cmd.includes("MemTotal")) stdout = "16384000\n";
       else if (cmd.includes("MemAvailable")) stdout = "8192000\n";
       else if (cmd.includes("uname -r")) stdout = "5.15.0\n";
-      else if (cmd.includes("df -h")) stdout = "/dev/sda1  100G  50G  50G  50% /\n";
+      else if (cmd.includes("df -h"))
+        stdout = "/dev/sda1  100G  50G  50G  50% /\n";
       else if (cmd.includes("which")) stdout = "/usr/bin/test\n";
       else if (cmd.includes("PRETTY_NAME")) stdout = 'PRETTY_NAME="CachyOS"\n';
       else if (cmd.includes("XDG_CURRENT_DESKTOP")) stdout = "HyDE\n";
@@ -51,47 +63,80 @@ vi.mock("node:child_process", () => ({
       else if (cmd.includes("DESKTOP_SESSION")) stdout = "hyprland\n";
       else if (cmd.includes("wpctl get-volume")) stdout = "Volume: 0.50\n";
       else if (cmd.includes("brightnessctl -m")) stdout = "70\n";
-      else if (cmd.includes("upower")) stdout = "percentage: 85%\nstate: discharging\n";
+      else if (cmd.includes("upower"))
+        stdout = "percentage: 85%\nstate: discharging\n";
       else if (cmd.includes("BAT0/capacity")) stdout = "85\n";
       else if (cmd.includes("BAT0/status")) stdout = "Discharging\n";
-      else if (cmd.includes("acpi")) stdout = "Battery 0: Discharging, 85%, 04:30:00 remaining\n";
-      else if (cmd.includes("nmcli -t -f NAME,TYPE,DEVICE connection show --active")) stdout = "HomeWiFi:802-11-wireless:wlan0\n";
-      else if (cmd.includes("nmcli -t -f NAME,TYPE connection show --active")) stdout = "HomeWiFi:802-11-wireless\n";
-      else if (cmd.includes("nmcli -t -f NAME connection show")) stdout = "HomeWiFi\nWorkWiFi\n";
+      else if (cmd.includes("acpi"))
+        stdout = "Battery 0: Discharging, 85%, 04:30:00 remaining\n";
+      else if (
+        cmd.includes("nmcli -t -f NAME,TYPE,DEVICE connection show --active")
+      )
+        stdout = "HomeWiFi:802-11-wireless:wlan0\n";
+      else if (cmd.includes("nmcli -t -f NAME,TYPE connection show --active"))
+        stdout = "HomeWiFi:802-11-wireless\n";
+      else if (cmd.includes("nmcli -t -f NAME connection show"))
+        stdout = "HomeWiFi\nWorkWiFi\n";
       else if (cmd.includes("nmcli -t -f WIFI general")) stdout = "enabled\n";
-      else if (cmd.includes("nmcli -t -f AIRPLANE general")) stdout = "disabled\n";
+      else if (cmd.includes("nmcli -t -f AIRPLANE general"))
+        stdout = "disabled\n";
       else if (cmd.includes("nmcli device wifi rescan")) stdout = "";
-      else if (cmd.includes("nmcli -t -f SSID,SIGNAL,SECURITY device wifi list")) stdout = "HomeWiFi:85:WPA2\nWorkWiFi:72:WPA2\n";
+      else if (
+        cmd.includes("nmcli -t -f SSID,SIGNAL,SECURITY device wifi list")
+      )
+        stdout = "HomeWiFi:85:WPA2\nWorkWiFi:72:WPA2\n";
       else if (cmd.includes("nmcli connection down")) stdout = "";
       else if (cmd.includes("nmcli connection up")) stdout = "";
       else if (cmd.includes("nmcli device wifi connect")) stdout = "";
       else if (cmd.includes("nmcli radio wifi")) stdout = "";
-      else if (cmd.includes("bluetoothctl show 2>/dev/null | grep 'Powered:' | awk")) stdout = "yes\n";
-      else if (cmd.includes("bluetoothctl show 2>/dev/null | grep 'Name:' | cut")) stdout = "TestPC\n";
-      else if (cmd.includes("bluetoothctl show 2>/dev/null | grep 'Adapter:' | awk")) stdout = "/org/bluez/hci0\n";
-      else if (cmd.includes("bluetoothctl show")) stdout = "Powered: yes\nName: TestPC\nAdapter: /org/bluez/hci0\n";
+      else if (
+        cmd.includes("bluetoothctl show 2>/dev/null | grep 'Powered:' | awk")
+      )
+        stdout = "yes\n";
+      else if (
+        cmd.includes("bluetoothctl show 2>/dev/null | grep 'Name:' | cut")
+      )
+        stdout = "TestPC\n";
+      else if (
+        cmd.includes("bluetoothctl show 2>/dev/null | grep 'Adapter:' | awk")
+      )
+        stdout = "/org/bluez/hci0\n";
+      else if (cmd.includes("bluetoothctl show"))
+        stdout = "Powered: yes\nName: TestPC\nAdapter: /org/bluez/hci0\n";
       else if (cmd.includes("bluetoothctl scan on")) stdout = "";
       else if (cmd.includes("bluetoothctl scan off")) stdout = "";
-      else if (cmd.includes("bluetoothctl devices Connected")) stdout = "Device AA:BB:CC:DD:EE:FF AirPods\n";
-      else if (cmd.includes("bluetoothctl devices")) stdout = "Device AA:BB:CC:DD:EE:FF AirPods\nDevice 11:22:33:44:55:66 Keyboard\n";
+      else if (cmd.includes("bluetoothctl devices Connected"))
+        stdout = "Device AA:BB:CC:DD:EE:FF AirPods\n";
+      else if (cmd.includes("bluetoothctl devices"))
+        stdout =
+          "Device AA:BB:CC:DD:EE:FF AirPods\nDevice 11:22:33:44:55:66 Keyboard\n";
       else if (cmd.includes("wl-paste")) stdout = "clipboard content\n";
-      else if (cmd.includes("ps aux --sort=-%cpu")) stdout = "user  10.0  5.0  firefox\nuser   8.0  3.0  code\n";
-      else if (cmd.includes("ps aux --sort=-%mem")) stdout = "user   5.0 10.0  code\nuser  10.0  5.0  firefox\n";
+      else if (cmd.includes("ps aux --sort=-%cpu"))
+        stdout = "user  10.0  5.0  firefox\nuser   8.0  3.0  code\n";
+      else if (cmd.includes("ps aux --sort=-%mem"))
+        stdout = "user   5.0 10.0  code\nuser  10.0  5.0  firefox\n";
       else if (cmd.includes("ps aux | wc -l")) stdout = "150\n";
-      else if (cmd.includes("ps aux | grep -i")) stdout = "user  10.0  5.0  firefox\n";
+      else if (cmd.includes("ps aux | grep -i"))
+        stdout = "user  10.0  5.0  firefox\n";
       else if (cmd.includes("pkill -9 -f")) stdout = "";
-      else if (cmd.includes("playerctl metadata")) stdout = "Artist - Song (Album)\n";
+      else if (cmd.includes("playerctl metadata"))
+        stdout = "Artist - Song (Album)\n";
       else if (cmd.includes("playerctl play-pause")) stdout = "";
       else if (cmd.includes("playerctl status")) stdout = "Playing\n";
       else if (cmd.includes("playerctl")) stdout = "";
-      else if (cmd.includes("ip -4 addr show scope global")) stdout = "inet 192.168.1.100/24\n";
-      else if (cmd.includes("ip route show default")) stdout = "default via 192.168.1.1\n";
-      else if (cmd.includes("ip -o link show")) stdout = "wlan0 UP\neth0 DOWN\n";
-      else if (cmd.includes("cat /etc/resolv.conf")) stdout = "nameserver 8.8.8.8\nnameserver 8.8.4.4\n";
+      else if (cmd.includes("ip -4 addr show scope global"))
+        stdout = "inet 192.168.1.100/24\n";
+      else if (cmd.includes("ip route show default"))
+        stdout = "default via 192.168.1.1\n";
+      else if (cmd.includes("ip -o link show"))
+        stdout = "wlan0 UP\neth0 DOWN\n";
+      else if (cmd.includes("cat /etc/resolv.conf"))
+        stdout = "nameserver 8.8.8.8\nnameserver 8.8.4.4\n";
       else if (cmd.includes("curl -s ifconfig.me")) stdout = "203.0.113.42\n";
       else if (cmd.includes("pgrep -x gammastep")) stdout = "";
       else if (cmd.includes("makoctl")) stdout = "";
-      else if (cmd.includes("echo $HYPRLAND_INSTANCE_SIGNATURE")) stdout = "abc123\n";
+      else if (cmd.includes("echo $HYPRLAND_INSTANCE_SIGNATURE"))
+        stdout = "abc123\n";
     }
     cb(null, stdout);
     return { on: () => {}, kill: () => {} };
@@ -107,8 +152,8 @@ vi.mock("node:child_process", () => ({
   }),
 }));
 
-import { createSystemService } from "../impl/system-service.js";
 import type { ServiceContext } from "@ai-agent/services-core";
+import { createSystemService } from "../impl/system-service.js";
 
 function createMockContext(): ServiceContext {
   return {
@@ -151,7 +196,9 @@ describe("system service", () => {
 
   it("should handle open commands", async () => {
     const result = await service.execute("open chrome", ctx);
-    expect(result.text).toContain("Opened");
+    // Either the app launched or we honestly report it isn't installed —
+    // never a silent "Opened" for a binary that doesn't exist.
+    expect(result.text).toMatch(/Opened|Couldn't find \*\*chrome\*\*/);
   });
 
   it("should handle sleep command", async () => {

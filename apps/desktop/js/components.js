@@ -841,6 +841,8 @@ export function renderSettingsDetail() {
         <div class="settings-row" id="row-local-llm">
           <label class="settings-label">Local LLM</label>
           <select id="setting-model" class="settings-select">
+            <option value="qwen2.5:3b" ${settings.model === "qwen2.5:3b" ? "selected" : ""}>qwen2.5:3b</option>
+            <option value="qwen2.5:0.5b" ${settings.model === "qwen2.5:0.5b" ? "selected" : ""}>qwen2.5:0.5b</option>
             <option value="qwen3:4b" ${settings.model === "qwen3:4b" ? "selected" : ""}>qwen3:4b</option>
             <option value="qwen2.5-coder:7b" ${settings.model === "qwen2.5-coder:7b" ? "selected" : ""}>qwen2.5-coder:7b</option>
             <option value="qwen2.5-coder:14b" ${settings.model === "qwen2.5-coder:14b" ? "selected" : ""}>qwen2.5-coder:14b</option>
@@ -1050,7 +1052,7 @@ export function renderSettingsDetail() {
           document.getElementById("setting-speech-volume")?.value || "1",
         ),
         model:
-          document.getElementById("setting-model")?.value || "qwen3:4b",
+          document.getElementById("setting-model")?.value || "qwen2.5:3b",
         llmSource:
           document.getElementById("setting-llm-source")?.value || "auto",
         cloudModel:
@@ -1122,7 +1124,7 @@ function getStoredSettings() {
     speed: 1.0,
     pitch: 0.9,
     volume: 1.0,
-    model: "qwen3:4b",
+    model: "qwen2.5:3b",
     llmSource: "auto",
     cloudModel: "gemini:gemini-3.5-flash",
     ollamaUrl: "http://localhost:11434",
@@ -1203,11 +1205,34 @@ export async function populateModelSelects() {
   if (providers.length === 0) return;
 
   const settings = getStoredSettings();
+  const localEntries = providers.filter((entry) => entry.local === true);
+  const installedLocal = localEntries.flatMap((entry) =>
+    Array.isArray(entry.models) ? entry.models : [],
+  );
+
+  // A saved local model that is no longer installed (the old qwen3:4b
+  // default was never pulled) makes every local call fail — switch to an
+  // installed one and persist it instead of keeping a dead "(saved)" entry.
+  if (
+    installedLocal.length > 0 &&
+    settings.model &&
+    !installedLocal.includes(settings.model)
+  ) {
+    const preferred = ["qwen2.5:3b", "qwen2.5:0.5b"];
+    settings.model =
+      preferred.find((m) => installedLocal.includes(m)) ?? installedLocal[0];
+    try {
+      localStorage.setItem("flux-settings", JSON.stringify(settings));
+    } catch {}
+    pushModelConfig(settings);
+  }
+
   fillModelSelect(
     "setting-model",
-    providers.filter((entry) => entry.local === true),
+    localEntries,
     settings.model,
-    "No Ollama models installed — run: ollama pull qwen3:4b",
+    "No Ollama models installed — run: ollama pull qwen2.5:3b",
+    false, // never keep a missing local model — it isn't installed
   );
   fillModelSelect(
     "setting-cloud-model",
@@ -1216,7 +1241,7 @@ export async function populateModelSelects() {
   );
 }
 
-function fillModelSelect(selectId, entries, current, emptyLabel) {
+function fillModelSelect(selectId, entries, current, emptyLabel, keepMissing = true) {
   const select = document.getElementById(selectId);
   if (!select) return;
   // Provider missing from the pool (API down, no key) — keep the static list.
@@ -1251,8 +1276,13 @@ function fillModelSelect(selectId, entries, current, emptyLabel) {
 
   const html = [];
   // Keep a saved choice that the provider no longer lists instead of
-  // silently switching the user to a different model.
-  if (current && !options.some((option) => option.value === current)) {
+  // silently switching the user to a different model — but only for cloud
+  // models; a missing local model is simply not installed and would fail.
+  if (
+    keepMissing &&
+    current &&
+    !options.some((option) => option.value === current)
+  ) {
     html.push(
       `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)} (saved)</option>`,
     );

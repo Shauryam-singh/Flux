@@ -70,7 +70,17 @@ export function createCodingService(options: CodingServiceOptions): Service {
         .join("\n");
 
       const history = await ctx.memory.history();
-      const messages = history.map((m) => `${m.role}: ${m.content}`).join("\n");
+      // Cap the history: it grows for the whole session, and an unbounded
+      // dump made single requests exceed provider token limits (Groq
+      // answered 413 "Requested 10538, Limit 8000 TPM" for one prompt).
+      const messages = history
+        .slice(-10)
+        .map((m) => {
+          const content =
+            m.content.length > 600 ? `${m.content.slice(0, 600)}…` : m.content;
+          return `${m.role}: ${content}`;
+        })
+        .join("\n");
 
       const prompt = [
         "You are Flux, an expert coding assistant.",

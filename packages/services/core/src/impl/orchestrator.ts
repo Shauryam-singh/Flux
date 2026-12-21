@@ -56,8 +56,20 @@ function splitCompoundCommands(input: string): string[] {
   const parts = input.split(/\s+and\s+/i);
   if (parts.length <= 1) return [input];
 
-  const actionable = parts.filter((p) => hasImperative.test(p.trim()));
-  return actionable.length > 0 ? actionable.map((p) => p.trim()) : [input];
+  // App-launch verbs can be shared across clauses ("open terminal and vs
+  // code and file explorer") — inherit the leading verb so verb-less parts
+  // aren't silently dropped (they used to be, so only the first app opened).
+  const leadVerb = parts[0]
+    ?.trim()
+    .match(/^(open|launch|start|close|quit|kill|run)\b/i);
+  const expanded = parts.map((part, i) => {
+    const trimmed = part.trim();
+    if (i === 0 || !leadVerb || hasImperative.test(trimmed)) return trimmed;
+    return `${leadVerb[1]} ${trimmed}`;
+  });
+
+  const actionable = expanded.filter((p) => hasImperative.test(p));
+  return actionable.length > 0 ? actionable : [input];
 }
 
 // Only worth an extra model round-trip when the input plausibly contains more
@@ -170,6 +182,19 @@ export class Orchestrator {
     input: string,
     ctx?: OrchestratorContext,
   ): Promise<ResolvedAction[]> {
+    const actions = await this.classifyActions(input, ctx);
+    if (actions.length > 0) {
+      const names = actions.map((action) => action.service.name).join(" + ");
+      console.log(`[route] ${names} ← ${JSON.stringify(input.slice(0, 80))}`);
+    }
+    return actions;
+  }
+
+  /** Primary (local rules) + secondary (model) intent resolution. */
+  private async classifyActions(
+    input: string,
+    ctx?: OrchestratorContext,
+  ): Promise<ResolvedAction[]> {
     const fallback = this.registry.get(this.fallbackName);
 
     // ── Primary: local rules (no LLM round-trip) ──
@@ -179,9 +204,23 @@ export class Orchestrator {
     );
 
     // ── Secondary: model-based intent, only when local rules can't decide ──
+    // Local rules win outright when they split the input into clauses and
+    // resolved every one of them: the model round-trip is slower and, for
+    // "open terminal and vs code and file explorer", invented services
+    // (vs-code, desktop-control) that silently did nothing. Only claim
+    // completeness for an actual multi-clause split — an unsplit input
+    // (commas/"then" separators the splitter doesn't handle) may still
+    // contain clauses local rules never classified.
+    const parts = splitCompoundCommands(input);
+    const localComplete =
+      !localIsFallbackOnly &&
+      parts.length > 1 &&
+      local.length > 0 &&
+      local.length >= parts.length;
     const wantsModel =
       ctx?.provider != null &&
       !suppressUnsafeIntent(input) &&
+      !localComplete &&
       (mayNeedLlmIntent(input) ||
         (localIsFallbackOnly && hasActionVerb(input)));
 
@@ -198,8 +237,12 @@ export class Orchestrator {
         }
         if (resolved.length > 0) return resolved;
         // Model said "just chatting" ([]), or named only unknown services —
-        // route straight to chat without a second classification pass.
-        if (fallback) return [{ service: fallback, command: input }];
+        // route straight to chat without a second classification pass, but
+        // only when local rules had nothing concrete either: the model may
+        // simply have failed to split a compound command that local rules
+        // already resolved into real actions.
+        if (localIsFallbackOnly && fallback)
+          return [{ service: fallback, command: input }];
       }
       // null → LLM unavailable/unparseable, fall through to local path
     }
@@ -388,19 +431,17 @@ export class Orchestrator {
     }
     const service = action.service;
     if (!service.executeStream) {
-      callbacks.onStatus?.("Generating response...");
-      // If the resolved service doesn't support streaming, fall back to the
-      // chat service's streaming path so tokens still arrive incrementally.
-      const chatService = this.registry.get(this.fallbackName);
-      if (chatService?.executeStream) {
-        await chatService.executeStream(action.command, serviceCtx, callbacks);
-        return;
-      }
-      // Last resort: non-streaming (sends entire response as one token)
+      // Execute the action and stream its result as a single token. (This
+      // previously fell back to the chat service's streaming path, which
+      // never ran the action at all — the LLM just talked about it, so
+      // apps never opened, background commands never started, and system
+      // info was never gathered on the desktop's streaming path.)
+      callbacks.onStatus?.(statusFor(service.name || "chat"));
       try {
         const result = await service.execute(action.command, serviceCtx);
-        callbacks.onToken?.(result.text);
-        callbacks.onDone?.(result.text);
+        const text = result.text || "Done.";
+        callbacks.onToken?.(text);
+        callbacks.onDone?.(text);
       } catch (err) {
         callbacks.onError?.(
           err instanceof Error ? err : new Error(String(err)),

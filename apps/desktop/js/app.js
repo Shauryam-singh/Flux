@@ -918,6 +918,21 @@ async function sendChatMessageDirect(message, speak = false) {
   let fullReply = "";
   let thinkingShown = true;
   addThinkingMessage();
+  // The assistant bubble is created lazily on the first token (or the final
+  // done event), so the "Processing…" indicator and an empty streaming
+  // bubble never show side by side — that was the double generating box.
+  let bubble = null;
+  const ensureBubble = () => {
+    if (!bubble) {
+      if (thinkingShown) {
+        removeThinkingMessage();
+        thinkingShown = false;
+      }
+      bubble = addChatMessageStreaming("assistant");
+    }
+    return bubble;
+  };
+  let sawError = false;
 
   try {
     // Use streaming chat so tokens appear as they're generated and the
@@ -945,8 +960,7 @@ async function sendChatMessageDirect(message, speak = false) {
     const decoder = new TextDecoder();
     let buffer = "";
 
-    // Create the assistant bubble now so tokens stream into it
-    const bubble = addChatMessageStreaming("assistant");
+    // Assistant bubble is created lazily via ensureBubble() on first token.
 
     // Progressive TTS: accumulate text and speak each completed sentence
     // Use a queue to ensure sentences are spoken in order without overlap
@@ -1009,13 +1023,8 @@ async function sendChatMessageDirect(message, speak = false) {
         }
 
         if (evt.token) {
-          // Remove thinking indicator on first token
-          if (thinkingShown) {
-            removeThinkingMessage();
-            thinkingShown = false;
-          }
           fullReply += evt.token;
-          updateChatMessageStreaming(bubble, fullReply);
+          updateChatMessageStreaming(ensureBubble(), fullReply);
 
           // Accumulate for speech — flush on sentence boundaries
           if (speak) {
@@ -1047,23 +1056,33 @@ async function sendChatMessageDirect(message, speak = false) {
           updateThinkingMessage(evt.status);
           logActivity(evt.status);
         } else if (evt.done) {
+          fullReply = evt.text || fullReply;
+          if (fullReply) updateChatMessageStreaming(ensureBubble(), fullReply);
+        } else if (evt.error) {
+          sawError = true;
           if (thinkingShown) {
             removeThinkingMessage();
             thinkingShown = false;
           }
-          fullReply = evt.text || fullReply;
-          updateChatMessageStreaming(bubble, fullReply);
-        } else if (evt.error) {
-          if (thinkingShown) {
-            removeThinkingMessage();
-            thinkingShown = false;
+          if (bubble && !fullReply) {
+            bubble.remove();
+            bubble = null;
           }
           addChatMessage("system", `Error: ${evt.error}`);
         }
       }
     }
 
-    finalizeChatMessageStreaming(bubble, fullReply);
+    if (bubble) {
+      finalizeChatMessageStreaming(bubble, fullReply);
+    } else if (fullReply) {
+      finalizeChatMessageStreaming(ensureBubble(), fullReply);
+    } else if (!sawError) {
+      // Nothing streamed and no error arrived — don't leave the thinking
+      // indicator hanging forever.
+      removeThinkingMessage();
+      addChatMessage("system", "No response received — please try again.");
+    }
     setOrbState("idle");
 
     // Speak any remaining partial sentence after streaming finishes
@@ -1084,9 +1103,16 @@ async function sendChatMessageDirect(message, speak = false) {
     }
   } catch (e) {
     removeThinkingMessage();
+    thinkingShown = false;
     const msg = e?.name === "AbortError" ? "Request timed out (120s)" : "API not reachable";
     UI.showToast(`Error: ${msg}`, "error", 5000);
-    addChatMessage("system", `Error: ${msg}`);
+    // Keep any partial answer that already streamed in rather than
+    // stacking an error box next to it.
+    if (bubble && fullReply) {
+      finalizeChatMessageStreaming(bubble, fullReply);
+    } else {
+      addChatMessage("system", `Error: ${msg}`);
+    }
     setOrbState("idle");
 
     // Try Tauri fallback
@@ -1099,7 +1125,12 @@ async function sendChatMessageDirect(message, speak = false) {
       ]);
       if (tauriResult) {
         fullReply = tauriResult;
-        addChatMessage("assistant", fullReply);
+        if (bubble) {
+          updateChatMessageStreaming(bubble, fullReply);
+          finalizeChatMessageStreaming(bubble, fullReply);
+        } else {
+          addChatMessage("assistant", fullReply);
+        }
         if (speak) {
           try {
             await speakText(fullReply);
@@ -1887,7 +1918,7 @@ function getStoredSettings() {
     speed: 1.0,
     pitch: 0.9,
     volume: 1.0,
-    model: "qwen3:4b",
+    model: "qwen2.5:3b",
     autoSpeak: false,
   };
 }

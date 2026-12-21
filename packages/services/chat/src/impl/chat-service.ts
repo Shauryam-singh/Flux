@@ -5,7 +5,11 @@ import type {
   ServiceResponse,
   SystemContext,
 } from "@ai-agent/services-core";
-import { detectModelComplexity, classifyResponseType, getMaxTokensForResponseType } from "@ai-agent/services-core";
+import {
+  classifyResponseType,
+  detectModelComplexity,
+  getMaxTokensForResponseType,
+} from "@ai-agent/services-core";
 import { classifyInferenceTask } from "@ai-agent/shared";
 
 export interface ChatServiceOptions {
@@ -23,7 +27,7 @@ interface ChatMessages {
  * Smaller models have limited context windows.
  */
 function getMessageLimit(model: string): number {
-  if (model.includes("0.5b")) return 4;  // 4 messages for small model (2 turns)
+  if (model.includes("0.5b")) return 4; // 4 messages for small model (2 turns)
   if (model.includes("3b") || model.includes("7b")) return 6;
   return 8; // Larger models can handle more
 }
@@ -47,16 +51,19 @@ async function buildChatMessages(
   memoryBlock: string = "",
 ): Promise<ChatMessages> {
   const history = await ctx.memory.history();
-  
+
   // Get model-specific limits
   const messageLimit = getMessageLimit(model) * 2; // *2 for user+assistant pairs
   const truncationLimit = getTruncationLimit(model);
-  
+
   // Limit history based on model size
   const recentHistory = history.slice(-messageLimit).map((m) => ({
     role: m.role,
     // Truncate oversized entries based on model size
-    content: m.content.length > truncationLimit ? m.content.slice(0, truncationLimit) : m.content,
+    content:
+      m.content.length > truncationLimit
+        ? m.content.slice(0, truncationLimit)
+        : m.content,
   }));
 
   // For simple queries (greetings, yes/no), skip the full system context
@@ -120,7 +127,10 @@ RULES:
 /**
  * Build system context prompt, abbreviated for small models.
  */
-function buildSystemContextPrompt(ctx?: SystemContext, model: string = "default"): string {
+function buildSystemContextPrompt(
+  ctx?: SystemContext,
+  model: string = "default",
+): string {
   if (!ctx) return "";
 
   const isSmallModel = model.includes("0.5b");
@@ -147,8 +157,7 @@ function buildSystemContextPrompt(ctx?: SystemContext, model: string = "default"
       | { activeWindow?: string; title?: string; focused?: boolean }
       | undefined;
     if (screen) {
-      const app =
-        screen.activeWindow ?? screen.title ?? "unknown";
+      const app = screen.activeWindow ?? screen.title ?? "unknown";
       parts.push(`- Current application: ${app}`);
     }
 
@@ -172,9 +181,25 @@ function buildSystemContextPrompt(ctx?: SystemContext, model: string = "default"
       parts.push(`- Goals: ${goalList}`);
     }
 
+    // Stored project memories — "which project has the most activity?" has to
+    // be answerable from the prompt, not only via "show my projects".
+    if (ctx.projects && ctx.projects.length > 0) {
+      const projectList = ctx.projects
+        .map((p) =>
+          p.description ? `${p.name} — ${p.description.slice(0, 90)}` : p.name,
+        )
+        .join("; ");
+      parts.push(`- Projects: ${projectList}`);
+    }
+
     // Coding session — active project info (from sensors)
     const coding = ctx.sensors?.codingSession as
-      | { durationMs?: number; filesChanged?: number; languages?: string[]; projects?: string[] }
+      | {
+          durationMs?: number;
+          filesChanged?: number;
+          languages?: string[];
+          projects?: string[];
+        }
       | undefined;
     if (coding?.projects && coding.projects.length > 0) {
       parts.push(`- Active projects: ${coding.projects.join(", ")}`);
@@ -185,7 +210,12 @@ function buildSystemContextPrompt(ctx?: SystemContext, model: string = "default"
 
     // Browser context — active website context (from sensors)
     const browser = ctx.sensors?.browserContext as
-      | { site?: string; isGitHub?: boolean; isStackOverflow?: boolean; isDocs?: boolean }
+      | {
+          site?: string;
+          isGitHub?: boolean;
+          isStackOverflow?: boolean;
+          isDocs?: boolean;
+        }
       | undefined;
     if (browser?.site) {
       parts.push(`- Browsing: ${browser.site}`);
@@ -193,8 +223,10 @@ function buildSystemContextPrompt(ctx?: SystemContext, model: string = "default"
   } else {
     // Small model: only include essential info
     // Abbreviated platform
-    parts.push(`- Platform: ${ctx.platform === "win32" ? "Windows" : ctx.platform === "linux" ? "Linux" : ctx.platform}`);
-    
+    parts.push(
+      `- Platform: ${ctx.platform === "win32" ? "Windows" : ctx.platform === "linux" ? "Linux" : ctx.platform}`,
+    );
+
     // Battery level only (no details)
     if (ctx.battery) {
       parts.push(`- Battery: ${Math.round(ctx.battery.level)}%`);
@@ -215,13 +247,18 @@ function buildCognitivePrompt(ctx?: CognitiveContext): string {
   const parts: string[] = [];
 
   if (ctx.activeGoal) {
-    parts.push(`Active Goal: ${ctx.activeGoal.title} (${ctx.activeGoal.progress}% done)`);
+    parts.push(
+      `Active Goal: ${ctx.activeGoal.title} (${ctx.activeGoal.progress}% done)`,
+    );
   }
 
   if (ctx.recentThoughts.length > 0) {
     const thoughts = ctx.recentThoughts
       .slice(-3)
-      .map((t: { type: string; content: string; confidence: number }) => `[${t.type}] ${t.content}`)
+      .map(
+        (t: { type: string; content: string; confidence: number }) =>
+          `[${t.type}] ${t.content}`,
+      )
       .join("; ");
     parts.push(`Recent Analysis: ${thoughts}`);
   }
@@ -243,8 +280,11 @@ export function createChatService(options?: ChatServiceOptions): Service {
     const lower = message.toLowerCase();
 
     // Project name: "called X", "project name is X", "My project is X"
-    const nameMatch = message.match(/(?:called|project name is|my project is)\s+([A-Z][a-zA-Z0-9]+)/i);
-    if (nameMatch && nameMatch[1]) memoryStore.set("project_name", nameMatch[1]);
+    const nameMatch = message.match(
+      /(?:called|project name is|my project is)\s+([A-Z][a-zA-Z0-9]+)/i,
+    );
+    if (nameMatch && nameMatch[1])
+      memoryStore.set("project_name", nameMatch[1]);
 
     // Tech stack: "uses X", "built with X", "running on X", "stack is X"
     const techPatterns = [
@@ -255,17 +295,24 @@ export function createChatService(options?: ChatServiceOptions): Service {
       const m = message.match(pt);
       if (m) {
         for (const match of m) {
-          const tech = match.replace(/^(?:uses?|built with|running on|stack is)\s+/i, "").trim();
+          const tech = match
+            .replace(/^(?:uses?|built with|running on|stack is)\s+/i, "")
+            .trim();
           const existing = memoryStore.get("tech_stack") ?? "";
           if (!existing.includes(tech)) {
-            memoryStore.set("tech_stack", existing ? `${existing}, ${tech}` : tech);
+            memoryStore.set(
+              "tech_stack",
+              existing ? `${existing}, ${tech}` : tech,
+            );
           }
         }
       }
     }
 
     // Database: "database is X", "using X for database", "DB is X"
-    const dbMatch = message.match(/(?:database is|using|db is)\s+(PostgreSQL|MySQL|MongoDB|Redis|SQLite)/gi);
+    const dbMatch = message.match(
+      /(?:database is|using|db is)\s+(PostgreSQL|MySQL|MongoDB|Redis|SQLite)/gi,
+    );
     if (dbMatch) {
       for (const m of dbMatch) {
         const db = m.replace(/^(?:database is|using|db is)\s+/i, "").trim();
@@ -274,34 +321,48 @@ export function createChatService(options?: ChatServiceOptions): Service {
     }
 
     // Cache: "cache is X", "using X for caching", "Redis for caching"
-    const cacheMatch = message.match(/(?:cache is|using|for caching)\s+(Redis|Memcached)/gi);
+    const cacheMatch = message.match(
+      /(?:cache is|using|for caching)\s+(Redis|Memcached)/gi,
+    );
     if (cacheMatch) {
       for (const m of cacheMatch) {
-        const cache = m.replace(/^(?:cache is|using|for caching)\s+/i, "").trim();
+        const cache = m
+          .replace(/^(?:cache is|using|for caching)\s+/i, "")
+          .trim();
         memoryStore.set("cache", cache);
       }
     }
 
     // Deployment: "deployed on X", "target is X", "deployment target is X"
-    const deployMatch = message.match(/(?:deployed on|target is|deployment target is)\s+(AWS|GCP|Azure|Docker|Kubernetes|ECS|Fargate)/gi);
+    const deployMatch = message.match(
+      /(?:deployed on|target is|deployment target is)\s+(AWS|GCP|Azure|Docker|Kubernetes|ECS|Fargate)/gi,
+    );
     if (deployMatch) {
       for (const m of deployMatch) {
-        const deploy = m.replace(/^(?:deployed on|target is|deployment target is)\s+/i, "").trim();
+        const deploy = m
+          .replace(/^(?:deployed on|target is|deployment target is)\s+/i, "")
+          .trim();
         memoryStore.set("deployment", deploy);
       }
     }
 
     // Purpose: "it's a X", "purpose is X", "does X"
-    const purposeMatch = message.match(/(?:it's a|purpose is|it does)\s+([^.!?\n]{5,50})/i);
+    const purposeMatch = message.match(
+      /(?:it's a|purpose is|it does)\s+([^.!?\n]{5,50})/i,
+    );
     if (purposeMatch && purposeMatch[1]) {
       memoryStore.set("purpose", purposeMatch[1].trim());
     }
 
     // Scaling requirements: "must handle X", "requires X concurrent"
-    const scalingMatch = message.match(/(?:must handle|requires?|handle)\s+([\d,]+k?\s*(?:concurrent|connections?|users?))/gi);
+    const scalingMatch = message.match(
+      /(?:must handle|requires?|handle)\s+([\d,]+k?\s*(?:concurrent|connections?|users?))/gi,
+    );
     if (scalingMatch) {
       for (const m of scalingMatch) {
-        const scaling = m.replace(/^(?:must handle|requires?|handle)\s+/i, "").trim();
+        const scaling = m
+          .replace(/^(?:must handle|requires?|handle)\s+/i, "")
+          .trim();
         memoryStore.set("scaling", scaling);
       }
     }
@@ -323,14 +384,19 @@ export function createChatService(options?: ChatServiceOptions): Service {
     }
 
     // Correction: "actually using X, not Y", "Correction — I'm using X"
-    const correctionMatch = message.match(/(?:actually using|correction.*?using|not\s+\w+.*?but)\s+(\w+)/i);
+    const correctionMatch = message.match(
+      /(?:actually using|correction.*?using|not\s+\w+.*?but)\s+(\w+)/i,
+    );
     if (correctionMatch && correctionMatch[1]) {
       const corrected = correctionMatch[1];
       // Remove the old technology if it's a correction
       for (const [key, value] of memoryStore) {
         if (value.toLowerCase().includes(corrected.toLowerCase())) {
           // This is a correction, update the value
-          memoryStore.set(key, value.replace(new RegExp(corrected, "i"), corrected));
+          memoryStore.set(
+            key,
+            value.replace(new RegExp(corrected, "i"), corrected),
+          );
         }
       }
     }
@@ -339,8 +405,11 @@ export function createChatService(options?: ChatServiceOptions): Service {
   function getMemoryBlock(): string {
     if (memoryStore.size === 0) return "";
 
+    // Cap the block: extracted facts accumulate for the whole session and
+    // were appended to every request unbounded (past provider token limits).
+    const entries = [...memoryStore].slice(-15);
     const lines = ["[PROJECT MEMORY]"];
-    for (const [key, value] of memoryStore) {
+    for (const [key, value] of entries) {
       const label = key.replace(/_/g, " ");
       lines.push(`${label}: ${value}`);
     }
@@ -384,6 +453,9 @@ export function createChatService(options?: ChatServiceOptions): Service {
       const t1 = Date.now();
 
       const { systemMessage, chatMessages, recentHistory } = chatResult;
+      console.log(
+        `[chat] promptChars=${chatMessages.reduce((n, m) => n + m.content.length, 0)} system=${systemMessage.length} messages=${chatMessages.length}`,
+      );
 
       if (!ctx.provider) {
         return { text: "Chat provider not configured." };
@@ -431,10 +503,19 @@ export function createChatService(options?: ChatServiceOptions): Service {
       extractFacts(input);
       const [, chatResult] = await Promise.all([
         ctx.memory.add("user", input),
-        buildChatMessages(input, ctx, personality, resolvedModel, getMemoryBlock()),
+        buildChatMessages(
+          input,
+          ctx,
+          personality,
+          resolvedModel,
+          getMemoryBlock(),
+        ),
       ]);
 
       const { systemMessage, chatMessages, recentHistory } = chatResult;
+      console.log(
+        `[chat] promptChars=${chatMessages.reduce((n, m) => n + m.content.length, 0)} system=${systemMessage.length} messages=${chatMessages.length}`,
+      );
 
       if (!ctx.provider) {
         callbacks.onError?.(new Error("Chat provider not configured."));
@@ -472,6 +553,43 @@ export function createChatService(options?: ChatServiceOptions): Service {
         callbacks.onError?.(new Error("Streaming not supported."));
         return;
       }
+
+      // One non-streaming attempt whenever streaming can't produce an
+      // answer: cloud streams fail far more often than plain completions
+      // (503/429, empty SSE, timeouts), and the reply must still arrive.
+      let fallbackAttempted = false;
+      const fallbackToComplete = async (cause: Error): Promise<void> => {
+        if (fallbackAttempted) {
+          callbacks.onError?.(cause);
+          return;
+        }
+        fallbackAttempted = true;
+        try {
+          const responseType = classifyResponseType(input);
+          const maxTokens = getMaxTokensForResponseType(responseType);
+          const response = await provider.complete({
+            model: "default",
+            prompt: input,
+            messages: chatMessages,
+            temperature: 0.8,
+            maxTokens,
+            task,
+          });
+          const fallback = response.text.trim();
+          if (!fallback) {
+            callbacks.onError?.(cause);
+            return;
+          }
+          await ctx.memory.add("assistant", fallback);
+          ctx.reply(fallback);
+          callbacks.onToken?.(fallback);
+          callbacks.onDone?.(fallback);
+        } catch (err) {
+          callbacks.onError?.(
+            err instanceof Error ? err : new Error(String(err)),
+          );
+        }
+      };
       const t0 = Date.now();
       console.log(
         `[stream] executeStream start messages=${chatMessages.length} hasCompleteStream=${!!provider?.completeStream}`,
@@ -498,45 +616,23 @@ export function createChatService(options?: ChatServiceOptions): Service {
               `[stream] executeStream done elapsed=${Date.now() - t0}ms responseTextLen=${response.text.length} fullTextLen=${fullText.length} reply=${reply.slice(0, 80)}`,
             );
             // qwen3 occasionally ignores think:false and streams nothing but
-            // a reasoning trace (empty content, done_reason=length). Fall
-            // back to a single non-streaming call (which retries internally)
-            // so the user still gets an answer.
+            // a reasoning trace (empty content, done_reason=length), and
+            // cloud streams come back empty when rate-limited. Fall back to
+            // a single non-streaming call (which retries internally) so the
+            // user still gets an answer.
             if (reply.length === 0) {
               console.log(
                 "[stream] empty stream, falling back to non-streaming complete",
               );
-              try {
-                // Use only messages array (Ollama uses this, flat prompt is ignored)
-                // Include prompt for compatibility with CompletionRequest interface
-                const fallbackResponseType = classifyResponseType(input);
-                const fallbackMaxTokens = getMaxTokensForResponseType(fallbackResponseType);
-                const response2 = await provider.complete({
-                  model: "default",
-                  prompt: input,
-                  messages: chatMessages,
-                  temperature: 0.8,
-                  maxTokens: fallbackMaxTokens,
-                  task,
-                });
-                const fallback = response2.text.trim();
-                await ctx.memory.add("assistant", fallback);
-                ctx.reply(fallback);
-                callbacks.onToken?.(fallback);
-                callbacks.onDone?.(fallback);
-                return;
-              } catch (err) {
-                callbacks.onError?.(
-                  err instanceof Error ? err : new Error(String(err)),
-                );
-                return;
-              }
+              await fallbackToComplete(new Error("Stream returned no text"));
+              return;
             }
             await ctx.memory.add("assistant", reply);
             ctx.reply(reply);
             callbacks.onDone?.(reply);
           },
           onError: (error: Error) => {
-            callbacks.onError?.(error);
+            void fallbackToComplete(error);
           },
         },
       );
